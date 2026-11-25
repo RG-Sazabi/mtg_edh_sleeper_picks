@@ -320,7 +320,7 @@ def test_rescored_ranking_equals_full_recompute(loaded_bulk, fake_http):
     muted = _resolve("mute=" + ",".join(feats))
     inactive = frozenset(feats)
     expected = [base.model.score_features(f, inactive) for f in base.pool.feats]
-    assert muted.ranking.scores == expected
+    assert list(muted.ranking.scores) == expected
 
 
 def test_default_scores_equal_legacy_scoring(loaded_bulk, fake_http):
@@ -333,7 +333,7 @@ def test_default_scores_equal_legacy_scoring(loaded_bulk, fake_http):
 
 def test_fit_maths():
     ranking = pipeline.Ranking([0.5, 0.1, 0.5, -0.2, 0.9], frozenset())
-    assert ranking.order == [4, 0, 2, 1, 3]  # ties keep pool order
+    assert list(ranking.order) == [4, 0, 2, 1, 3]  # ties keep pool order
     assert ranking.fit_of(0.9) == (90.0, 1)
     assert ranking.fit_of(0.5) == (60.0, 2)  # 2 lower + half of 2 ties; shared rank
     assert ranking.fit_of(-0.2) == (10.0, 5)

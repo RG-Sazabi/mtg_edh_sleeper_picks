@@ -42,7 +42,9 @@ current ``filters.js`` keeps filtering in the browser exactly as before.
 import hashlib
 import logging
 import math
+import sys
 import time
+from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -281,12 +283,16 @@ class Ranking:
 
     __slots__ = ("inactive", "scores", "order", "_ascending")
 
-    def __init__(self, scores: list[float], inactive: frozenset[str]):
+    def __init__(self, scores, inactive: frozenset[str]):
         self.inactive = inactive
-        self.scores = scores
+        # Compact arrays (about 0.4 MB for 32k candidates instead of ~2.5 MB of
+        # boxed floats and ints); values are identical doubles.
+        self.scores = array("d", scores)
         # reverse=True keeps the sort stable: equal scores stay in pool order.
-        self.order = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)
-        self._ascending = sorted(scores)
+        self.order = array(
+            "l", sorted(range(len(scores)), key=self.scores.__getitem__, reverse=True)
+        )
+        self._ascending = array("d", sorted(self.scores))
 
     def __len__(self) -> int:
         return len(self.scores)
@@ -434,6 +440,9 @@ def _build_pool(
                 include_types=key.include_types,
                 config=key.config,
             )
+            # Intern the feature ids: ~30k cards share a few thousand distinct
+            # strings, so the table holds references instead of copies.
+            raw = tuple(sys.intern(f) for f in raw)
             if oracle_id:
                 table[oracle_id] = raw
         sections = analysis.sections_for(rec)
@@ -448,7 +457,9 @@ def _build_pool(
             )
         )
         raws.append(raw)
-        feats.append(model.canonical(raw))
+        canonical = model.canonical(raw)
+        # Share the raw tuple when nothing was dropped (same order, same values).
+        feats.append(raw if len(canonical) == len(raw) else canonical)
     pool = ScoredPool(key, model, tuple(candidates), tuple(raws), tuple(feats))
     pool.build_ms = (time.perf_counter() - started) * 1000
     logger.info(

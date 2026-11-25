@@ -1,0 +1,8 @@
+{# Response body of GET /commander/<slug>/panel/<panel> (PRD 5.2): one panel body, already filtered on the server. #}
+{% if error %}
+<div class="panel-body" data-panel="{{ panel }}" data-error="{{ error }}" data-ms="{{ ms }}"></div>
+{% else %}
+<div class="panel-body" data-panel="{{ panel }}" data-pool-size="{{ pool_size }}" data-qualifying="{{ qualifying }}" data-ms="{{ ms }}">
+{% include panel_template %}
+</div>
+{% endif %}

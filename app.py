@@ -111,6 +111,36 @@ def commander(slug):
     return page
 
 
+@app.route("/commander/<slug>/panel/<panel>")
+def commander_panel(slug, panel):
+    # One panel body as an HTML fragment, already filtered on the server (PRD
+    # section 5): panel in slept-on | edhrec | deck; same view + selection params
+    # as the page. Errors come back as a fragment with data-error and the page
+    # route's status codes.
+    started = time.perf_counter()
+    view, _ = pipeline.parse_view_params(slug, request.args)
+    sel = pipeline.parse_selection_params(request.args)
+    result = pipeline.build_panel(view, sel, panel)
+    ms = round((time.perf_counter() - started) * 1000)
+    if isinstance(result, pipeline.ViewError):
+        body = render_template(
+            "_panel_fragment.html", panel=panel, error=result.message, ms=ms
+        )
+        status = result.status
+    else:
+        body = render_template("_panel_fragment.html", error="", ms=ms, **result)
+        status = 200
+    app.logger.info(
+        "panel %s/%s: %d, built %d ms, total %.0f ms",
+        slug,
+        panel,
+        status,
+        ms,
+        (time.perf_counter() - started) * 1000,
+    )
+    return body, status, {"Cache-Control": "no-store"}
+
+
 if __name__ == "__main__":
     # Debug (reloader + Werkzeug debugger) stays ON by default so `python app.py`
     # behaves as before; set FLASK_DEBUG=0 (or false/no/off) to turn it off.
