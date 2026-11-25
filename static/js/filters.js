@@ -125,14 +125,13 @@
       return `/commander/${slug}/panel/${panel}?${view}${view && sel ? '&' : ''}${sel}`;
     }
 
-    // What each panel's current DOM was rendered with. The page's first paint
-    // renders Slept On and Deck under the full selection, but the EDHRec tab
-    // unfiltered (the page context does not apply Pauper / price to it), so it
-    // is stale whenever either filter is set and refreshes when first shown.
+    // What each panel's current DOM was rendered with: the page's first paint
+    // renders every panel under the full selection (the EDHRec tab with Pauper
+    // + price applied, as its fragment would), so nothing is stale on load.
     const initial = params();
     const applied = {
       'slept-on': depsKey('slept-on', initial),
-      edhrec: depsKey('edhrec', Object.assign({}, initial, { price_max: '', pauper: '0' })),
+      edhrec: depsKey('edhrec', initial),
       deck: depsKey('deck', initial),
     };
     const seqs = { 'slept-on': 0, edhrec: 0, deck: 0 };

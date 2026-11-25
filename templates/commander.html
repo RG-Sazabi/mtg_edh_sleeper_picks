@@ -102,8 +102,8 @@
   <h2>EDHRec Recommendations</h2>
   <p class="tab-intro">The cards on {{ commander.name }}'s EDHRec page, with the same Fit as on the other tabs. Fit measures how well a card matches what this commander's decks do, not how strong it is, so generic staples (Sol Ring, Command Tower) score low by design.</p>
   <div class="panel-status" role="status" aria-live="polite" hidden></div>
-  <div class="panel-body" data-panel="edhrec">
-  {% include "_panel_edhrec.html" %}
+  <div class="panel-body" data-panel="edhrec" data-pool-size="{{ edhrec_pool_size }}" data-qualifying="{{ edhrec_qualifying }}">
+  {% with pool_size=edhrec_pool_size, qualifying=edhrec_qualifying %}{% include "_panel_edhrec.html" %}{% endwith %}
   </div>
 </section>
 

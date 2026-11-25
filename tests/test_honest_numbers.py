@@ -396,6 +396,47 @@ def test_commander_key_is_edhrec_slug_for_both_orderings(client, fake_http):
     assert keys == {THRASIOS}
 
 
+# --------------------------------------------------------------------------
+# EDHRec tab first paint (WP-3 follow-up)
+# --------------------------------------------------------------------------
+
+
+def _edhrec_section(text: str) -> str:
+    start = text.index('id="edhrec-section"')
+    return text[start : text.index("</section>", start)]
+
+
+def _panel_names(text: str) -> list[str]:
+    return [html.unescape(n) for n in re.findall(r'data-name="([^"]*)"', text)]
+
+
+@pytest.mark.parametrize("query", ["pauper=1&price_max=1", "price_max=0.5", ""])
+def test_edhrec_first_paint_equals_its_panel_fragment(client, query):
+    page = _edhrec_section(_get(client, f"/commander/{ATRAXA}?{query}"))
+    frag = _get(client, f"/commander/{ATRAXA}/panel/edhrec?{query}")
+    assert _panel_names(page) == _panel_names(frag)
+    count = re.search(r'<p class="panel-count">[^<]*</p>', frag).group(0)
+    assert count in page
+    q = re.search(r'data-qualifying="(\d+)"', frag).group(1)
+    assert 'data-panel="edhrec" data-pool-size="' in page
+    assert f'data-qualifying="{q}"' in page
+
+
+def test_edhrec_first_paint_follows_the_prefs_cookie(client):
+    client.set_cookie(pipeline.PREFS_COOKIE, "pauper%3D1%26price_max%3D1")
+    page = _edhrec_section(_get(client, f"/commander/{ATRAXA}"))
+    frag = _get(client, f"/commander/{ATRAXA}/panel/edhrec?pauper=1&price_max=1")
+    assert _panel_names(page) == _panel_names(frag)
+    unfiltered = _get(client, f"/commander/{ATRAXA}/panel/edhrec?pauper=0&price_max=")
+    assert len(_panel_names(page)) < len(_panel_names(unfiltered))
+
+
+def test_edhrec_first_paint_workaround_is_gone():
+    js = (ROOT / "static/js/filters.js").read_text(encoding="utf-8")
+    assert "edhrec: depsKey('edhrec', initial)" in js
+    assert "price_max: '', pauper: '0'" not in js
+
+
 def test_tooltip_reads_server_markup_only():
     js = (ROOT / "static/js/filters.js").read_text(encoding="utf-8")
     assert ".stat-fit" in js and "dataset.tip" in js and "featureCount" in js

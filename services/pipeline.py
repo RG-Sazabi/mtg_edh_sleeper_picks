@@ -873,12 +873,18 @@ class CommanderView:
     def template_context(self) -> dict:
         r = self.resolved
         view = r.view
+        # The EDHRec tab's first paint is filtered exactly like its panel
+        # fragment (build_panel), so a page opened with Pauper or a price cap
+        # (URL or remembered cookie) never shows that tab unfiltered.
+        featured, edhrec_cards = _filtered_edhrec(r)
         ctx = {
             "commander": r.info,
             "commanders": r.commanders,
-            "edhrec_cards": r.edhrec_cards,
+            "edhrec_cards": edhrec_cards,
+            "edhrec_pool_size": len(r.edhrec_cards),
+            "edhrec_qualifying": len(edhrec_cards),
             "deck_cards": r.deck_cards,
-            "featured": r.featured,
+            "featured": featured,
             "feature_stats": [dict(s) for s in r.model.stats],
             "selected_tag": view.tag,
             "selected_budget": view.budget,
