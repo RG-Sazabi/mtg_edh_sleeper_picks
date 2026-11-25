@@ -263,9 +263,9 @@ def test_tile_variants_keep_todays_lines():
     edh = _render_tile(BASE_CARD)
     assert "Synergy: 0.0%" in edh and "In EDHRec list" not in edh
     for text in (slept, edh):
-        assert "Score: 0.5" in text and "Inclusion: 0.0%" in text
-    # Fit is carried for later packages but not displayed yet.
-    assert "99.5" not in re.sub(r'data-[\w-]+="[^"]*"', "", slept)
+        # WP-4 wording: Fit on the tile, raw score only in the hover text.
+        assert "Fit" in text and "Not on EDHRec page" in text
+        assert "Score:" not in text and "Inclusion: 0.0%" not in text
     no_id = _render_tile({**BASE_CARD, "oracle_id": ""})
     assert "js-detail" not in no_id
 
@@ -273,8 +273,10 @@ def test_tile_variants_keep_todays_lines():
 def test_stats_macros_are_importable():
     with app_module.app.test_request_context():
         module = app_module.app.jinja_env.get_template("_stats.html").module
-        assert "Score: 0.5" in str(module.fit_line(BASE_CARD))
-        assert "Inclusion: 0.0%" in str(module.inclusion_line(BASE_CARD, sample=None))
+        assert "Fit" in str(module.fit_line(BASE_CARD))
+        assert "Not on EDHRec page" in str(
+            module.inclusion_line(BASE_CARD, sample=None)
+        )
         assert "Price unknown" in str(module.price_line(BASE_CARD))
 
 
@@ -345,8 +347,16 @@ PREFS = "n%3D7%26price_max%3D2.5%26pauper%3D1%26incl_cap%3D25%26hide_in_deck%3D0
 @pytest.mark.parametrize(
     "raw,expected",
     [
-        (PREFS, {"n": "7", "price_max": "2.5", "pauper": "1", "incl_cap": "25",
-                 "hide_in_deck": "0"}),
+        (
+            PREFS,
+            {
+                "n": "7",
+                "price_max": "2.5",
+                "pauper": "1",
+                "incl_cap": "25",
+                "hide_in_deck": "0",
+            },
+        ),
         ("n=7&pauper=1", {"n": "7", "pauper": "1"}),  # unencoded also reads
         ("price_max%3D", {"price_max": ""}),
         ("mute%3Dotag%3Aramp%26n%3D3", {"n": "3"}),  # mutes are never remembered
@@ -375,8 +385,11 @@ def test_cookie_prefills_a_new_commander_and_the_url_wins(client):
     assert re.search(r'id="n-slider"[^>]*value="12"', text)
     # The panel endpoint reads the same defaults.
     frag = _get(client, f"/commander/{ATRAXA}/panel/slept-on")
-    sections = re.findall(r'data-type="[^"]*" data-qualifying="(\d+)">\s*'
-                          r'<p class="section-count">Showing (\d+) of', frag)
+    sections = re.findall(
+        r'data-type="[^"]*" data-qualifying="(\d+)">\s*'
+        r'<p class="section-count">Showing (\d+) of',
+        frag,
+    )
     assert sections and all(int(shown) == min(7, int(q)) for q, shown in sections)
 
 
