@@ -7,7 +7,8 @@ the fixture sample. Offline.
 
 import pytest
 
-from services import analysis, edhrec, scryfall
+from services import analysis, bulk, edhrec, scryfall
+from tests.conftest import FakeResponse, copy_bulk_fixtures
 from tests.helpers import edhrec_data
 
 SEAM_PAGES = [
@@ -219,3 +220,107 @@ def test_sections_for_agrees_with_partition_by_type(slug, loaded_bulk):
 )
 def test_sections_for_rule(type_line, expected):
     assert analysis.sections_for({"type_line": type_line}) == expected
+
+
+# --------------------------------------------------------------------------
+# Additive bulk accessors and fields
+# --------------------------------------------------------------------------
+
+
+def test_store_generation_moves_once_per_published_build(empty_bulk, monkeypatch):
+    assert bulk.store_generation() == 0  # never-loaded store
+    copy_bulk_fixtures(empty_bulk)
+    bulk.ensure_loaded()
+    first = bulk.store_generation()
+    assert first > 0 and first == bulk._store.generation
+    bulk.ensure_loaded()  # idempotent: nothing published
+    assert bulk.store_generation() == first
+
+    # A successful background refresh publishes exactly one new build.
+    monkeypatch.setattr(bulk, "_download", lambda kind: True)
+    bulk._refresh_stale(["default_cards"])
+    assert bulk.store_generation() == first + 1
+
+    # A failed rebuild publishes nothing.
+    monkeypatch.setattr(
+        bulk, "_build_store", lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
+    bulk._refresh_stale(["default_cards"])
+    assert bulk.store_generation() == first + 1
+
+
+def test_store_generation_never_loads(empty_bulk, monkeypatch):
+    monkeypatch.setattr(
+        bulk, "ensure_loaded", lambda: pytest.fail("store_generation must not load")
+    )
+    assert bulk.store_generation() == 0
+
+
+def test_tag_parents_of(loaded_bulk):
+    parents = bulk.tag_parents_of("mana-rock")
+    assert isinstance(parents, tuple) and parents
+    assert parents == tuple(loaded_bulk.tag_parents["mana-rock"])
+    # Depth is the shortest distance to a root, so the shallowest parent is
+    # exactly one level up.
+    assert min(bulk.tag_depth(p) for p in parents) == bulk.tag_depth("mana-rock") - 1
+    roots = [s for s, d in loaded_bulk.tag_depth.items() if d == 1]
+    assert bulk.tag_parents_of(roots[0]) == ()
+    assert bulk.tag_parents_of("no-such-tag-anywhere") == ()
+
+
+def test_tag_description_unknown_is_empty(loaded_bulk):
+    assert bulk.tag_description("no-such-tag-anywhere") == ""
+
+
+def test_card_by_oracle_id(loaded_bulk):
+    sol = bulk.card_record("Sol Ring")
+    assert bulk.card_by_oracle_id(sol["oracle_id"]) is sol
+    assert bulk.card_by_oracle_id("00000000-0000-0000-0000-000000000000") is None
+    assert bulk.card_by_oracle_id("") is None
+
+
+def test_trimmed_record_keeps_rules_text_and_cost(loaded_bulk):
+    sol = bulk.card_record("Sol Ring")
+    assert sol["mana_cost"] == "{1}"
+    assert "Add {C}{C}" in sol["oracle_text"]
+    assert isinstance(sol["edhrec_rank"], int)
+    assert "scryfall_uri" in sol
+    # Double-faced: both faces' text joined by a "//" line, costs by " // ".
+    esika = bulk.card_record("Esika, God of the Tree")
+    front, back = esika["oracle_text"].split("\n//\n")
+    assert front.startswith("Vigilance") and "reveal cards" in back
+    assert esika["mana_cost"] == "{1}{G}{G} // {W}{U}{B}{R}{G}"
+
+
+def test_card_dicts_gain_rank_and_uri_but_not_rules_text(loaded_bulk):
+    details = scryfall.get_cards_collection(["Sol Ring"])["Sol Ring"]
+    rec = bulk.card_record("Sol Ring")
+    assert details["edhrec_rank"] == rec["edhrec_rank"]
+    assert details["scryfall_uri"] == rec["scryfall_uri"]
+    assert "oracle_text" not in details and "mana_cost" not in details
+    empty = scryfall._empty_card_details()
+    assert empty["edhrec_rank"] is None and empty["scryfall_uri"] == ""
+    pool = scryfall.get_color_identity_pool(["W", "U", "B", "R", "G"])
+    assert all("edhrec_rank" in c and "scryfall_uri" in c for c in pool)
+    assert not any("oracle_text" in c for c in pool)
+
+
+def test_live_fallback_card_gains_rank_and_uri(loaded_bulk, fake_http):
+    url = "https://api.scryfall.com/cards/named"
+    fake_http.routes[url] = FakeResponse(
+        payload={
+            "object": "card",
+            "oracle_id": "abc",
+            "type_line": "Artifact",
+            "rarity": "rare",
+            "prices": {"usd": "1.50"},
+            "image_uris": {"normal": "https://img"},
+            "edhrec_rank": 1234,
+            "scryfall_uri": "https://scryfall.com/card/x/1/y",
+            "oracle_text": "should not be copied",
+        }
+    )
+    card = scryfall.get_card_details("Not In The Sample At All")
+    assert card["edhrec_rank"] == 1234
+    assert card["scryfall_uri"] == "https://scryfall.com/card/x/1/y"
+    assert "oracle_text" not in card
