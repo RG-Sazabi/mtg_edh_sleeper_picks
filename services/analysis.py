@@ -137,6 +137,7 @@ class ScoringConfig:
 # report; the denylist by the named exemption in GATE_EXEMPTIONS).
 DEFAULT_CONFIG = ScoringConfig(
     apply_denylist=True,
+    exclude_basics_from_estimation=True,
 )
 
 _LENGTH_NORMS = ("none", "sqrt")
