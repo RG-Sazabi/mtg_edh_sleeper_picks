@@ -634,6 +634,18 @@ Re-run the baseline on the post-M0 scoring set (the paper's tables omit the Top 
 
 ## 10. Open questions
 
+### 10.0 Decisions recorded 2026-11-25 (these override the options below)
+
+| Topic | Decision | Source |
+|---|---|---|
+| Non-functional tags (Q4) | Off by default, re-enableable in Diagnostics. Borderline families stay on unless the evaluation shows removing them helps. | Customer |
+| Card click (Q3) | Click opens the detail view; separate controls add to the shortlist and copy the name. | Customer |
+| What counts as "slept on" (Q2) | Unplayed (off-page) and underplayed (on-page, low inclusion) cards are both in scope, and the user can vary the underplayed threshold. The inclusion-cap control stays, labelled as the "underplayed" threshold. | Customer |
+| Fit display (Q1) | Open: customer asked for more explanation before choosing. Store the percentile and rank; the wording is decided before WP-4. | Pending |
+| Unpriced cards under a price cap (Q5) | Keep them, labelled "Price unknown". | PM default |
+| Scoring gate (F1) | Pooled top-1% and top-5% recall must not decrease, and no commander may lose more than three held-out cards on either (`GATE_TOLERANCE_CARDS = 3`). The strict verdict is still printed. | PM |
+| GitHub issues | Not used for M1; work packages are tracked in this PRD, the plan docs and the PR. | PM (delegated by customer) |
+
 ### 10.1 For the customer
 
 **Q1. On Slept On cards, how should Fit read? (With thousands of candidates, every card shown is in the top 1%.)**
