@@ -1,0 +1,13 @@
+{% from "_card.html" import card_item %}
+  {% for sec in featured %}
+  <h3>{{ sec.header }}</h3>
+  <div class="card-grid">
+    {% for card in sec.cards %}{{ card_item(card) }}{% endfor %}
+  </div>
+  {% endfor %}
+  {% for category, cat_cards in edhrec_cards | groupby("edhrec_category") %}
+  <h3>{{ category }}</h3>
+  <div class="card-grid">
+    {% for card in cat_cards %}{{ card_item(card) }}{% endfor %}
+  </div>
+  {% endfor %}

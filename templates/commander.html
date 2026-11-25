@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% from "_card.html" import card_item, slept_on_card %}
 {% block title %}{{ commander.name }} — MTG EDH Sleeper Picks{% endblock %}
 {% block content %}
 {% set header_commanders = commanders if (commanders is defined and commanders) else [commander] %}
@@ -71,42 +70,18 @@
     <label>Inclusion cap: <input type="range" id="inclusion-cap" min="0" max="100" value="10">
       <span id="inclusion-label">10</span>%</label>
   </div>
-  <h3>Top 10</h3>
-  <div class="card-grid slept-on-grid" id="slept-on-grid" data-fixed-n="{{ top_overall_n }}">
-    {% for card in overall_pool %}{{ slept_on_card(card) }}{% endfor %}
-  </div>
-  {% for sec in type_sections %}
-  <h3>{{ sec.label }}</h3>
-  <div class="card-grid slept-on-grid" data-type="{{ sec.type }}">
-    {% for card in sec.cards %}{{ slept_on_card(card) }}{% endfor %}
-  </div>
-  {% endfor %}
+  {% include "_panel_slept_on.html" %}
 </section>
 
 <section id="edhrec-section" class="tab-panel">
   <h2>EDHRec Recommendations</h2>
-  {% for sec in featured %}
-  <h3>{{ sec.header }}</h3>
-  <div class="card-grid">
-    {% for card in sec.cards %}{{ card_item(card) }}{% endfor %}
-  </div>
-  {% endfor %}
-  {% for category, cat_cards in edhrec_cards | groupby("edhrec_category") %}
-  <h3>{{ category }}</h3>
-  <div class="card-grid">
-    {% for card in cat_cards %}{{ card_item(card) }}{% endfor %}
-  </div>
-  {% endfor %}
+  {% include "_panel_edhrec.html" %}
 </section>
 
 {% if deck_cards %}
 <section id="deck-section" class="tab-panel">
   <h2>Deck List</h2>
-  <p>The {{ deck_cards | length }} cards in your linked Archidekt deck, each with its
-    current Slept On score. This tab is unaffected by the filters above.</p>
-  <div class="card-grid">
-    {% for card in deck_cards %}{{ card_item(card) }}{% endfor %}
-  </div>
+  {% include "_panel_deck.html" %}
 </section>
 {% endif %}
 
@@ -146,7 +121,7 @@
 
 <div id="copy-toast" role="status" aria-live="polite"></div>
 
-<script id="feature-weights" type="application/json">{{ feature_weights | tojson }}</script>
+{% if feature_weights is defined %}<script id="feature-weights" type="application/json">{{ feature_weights | tojson }}</script>{% endif %}
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/filters.js') }}"></script>
