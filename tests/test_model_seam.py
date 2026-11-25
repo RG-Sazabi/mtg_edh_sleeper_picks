@@ -161,9 +161,7 @@ def test_model_is_immutable(loaded_bulk):
 @pytest.mark.parametrize(
     "override",
     [
-        {"apply_denylist": True},
         {"inherit_functional_parents": True},
-        {"exclude_basics_from_estimation": True},
         {"collapse_identical": True},
         {"length_norm": "sqrt"},
         {"shrinkage_kappa": 2.0},
@@ -176,9 +174,26 @@ def test_unimplemented_flags_raise(override, loaded_bulk):
         analysis.build_model(cards, config=config)
 
 
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"apply_denylist": True},
+        {"exclude_basics_from_estimation": True},
+    ],
+)
+def test_wp2b_flags_are_implemented(override, loaded_bulk):
+    # WP-0 pinned these flags as "not implemented yet" (NotImplementedError);
+    # WP-2b implements them (behaviour: tests/test_scoring_model.py).
+    cards, pool = _scoring_set("atraxa-praetors-voice")
+    config = analysis.ScoringConfig(**override)
+    model = analysis.build_model(cards, config=config)
+    assert model.config == config and model.stats
+    assert isinstance(model.score(pool[0]), float)
+
+
 def test_raw_features_ignore_non_feature_flags(loaded_bulk):
     cards, _ = _scoring_set("atraxa-praetors-voice")
-    config = analysis.ScoringConfig(collapse_identical=True, length_norm="sqrt")
+    config = analysis.ScoringConfig(collapse_identical=False, apply_denylist=True)
     assert analysis.raw_features(cards[0], config=config) == analysis.raw_features(
         cards[0]
     )

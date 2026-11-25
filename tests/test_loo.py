@@ -118,12 +118,27 @@ def test_live_config_options_flow_through_the_seam(loaded_bulk):
 # --------------------------------------------------------------------------
 
 
+def _spec(**kw):
+    return loo.EvalSpec(analysis.ScoringConfig(**kw))
+
+
+DENY = {"apply_denylist": True}
+STACK = {**DENY, "inherit_functional_parents": True,
+         "exclude_basics_from_estimation": True, "collapse_identical": True}
+
+
 @pytest.mark.parametrize(
     "slug, spec, holdout",
     [(slug, loo.EvalSpec(), "card") for slug in loo.PANEL]
     + [
         ("the-ur-dragon", SQRT, "cycle"),
         ("atraxa-praetors-voice", loo.EvalSpec(), "cycle"),
+        # WP-2b flags (Krenko is the cheapest commander and has everything they
+        # act on: denied features at support 3 whose weight comes and goes per
+        # held-out card, a basic land, three identical-carrier groups). Vazi
+        # adds a group with a denied member (surveil / cycle-dual-surveil-land).
+        ("krenko-mob-boss", _spec(**DENY), "card"),
+        ("krenko-mob-boss", _spec(exclude_basics_from_estimation=True), "card"),
     ],
 )
 def test_incremental_equals_full_recomputation(slug, spec, holdout, loaded_bulk):
@@ -397,6 +412,54 @@ def test_cli_candidate_failing_gate_exits_1(cli_store, monkeypatch):
     code = eval_scoring.main(["--candidate", "min_support=4", "--holdout", "card",
                               "--slugs", "krenko-mob-boss", "--no-write"])
     assert code == 1
+
+
+def test_cli_extra_deny_runs_a_paired_borderline_candidate(cli_store, tmp_path,
+                                                           capsys):
+    out = tmp_path / "r.json"
+    code = eval_scoring.main([
+        "--baseline", "apply_denylist=true", "--candidate", "default",
+        "--extra-deny", "structure", "--holdout", "card",
+        "--slugs", "krenko-mob-boss", "--out", str(out),
+    ])
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert code == (0 if report["gate"]["card"]["passed"] else 1)
+    assert report["specs"]["candidate"]["extra_deny"] == ["structure"]
+    assert report["specs"]["candidate"]["config"] == (
+        report["specs"]["baseline"]["config"]
+    )
+    run = report["runs"]["card"]["configs"]
+    assert run["candidate"]["spec"]["label"].endswith("extra_deny=structure")
+    base = run["baseline"]["commanders"]["krenko-mob-boss"]
+    cand = run["candidate"]["commanders"]["krenko-mob-boss"]
+    assert base["n_hi"] == cand["n_hi"] and base["cards"] != cand["cards"]
+    from services import tag_policy
+
+    assert not tag_policy.is_denied("triggered-ability")  # rules restored
+    assert "extra_deny=structure" in capsys.readouterr().out
+    assert eval_scoring.report_name(
+        loo.parse_spec("apply_denylist=true"), "2026-11-25", ["structure"]
+    ) == "2026-11-25-apply_denylist-true_extra-deny-structure.json"
+
+
+def test_cli_extra_deny_usage_errors(cli_store):
+    assert eval_scoring.main(["--candidate", "apply_denylist=true", "--extra-deny",
+                              "bogus", "--no-write"]) == 2
+    assert eval_scoring.main(["--candidate", "default", "--extra-deny", "vanilla",
+                              "--no-write"]) == 2  # needs apply_denylist
+    assert eval_scoring.main(["--baseline-report", "--extra-deny", "vanilla",
+                              "--no-write"]) == 2
+
+
+def test_extra_deny_reports_are_not_flag_evidence(tmp_path, monkeypatch):
+    flipped = analysis.ScoringConfig(apply_denylist=True)
+    monkeypatch.setattr(analysis, "DEFAULT_CONFIG", flipped)
+    spec = loo.EvalSpec(flipped).describe()
+    spec["extra_deny"] = ["structure"]
+    report = {"kind": "candidate", "gate_holdout": "cycle",
+              "specs": {"candidate": spec}, "gate": {"cycle": {"passed": True}}}
+    eval_scoring.write_report(report, tmp_path / "a.json")
+    assert eval_scoring.flags_without_passing_report(tmp_path) == ["apply_denylist"]
 
 
 def test_flipped_default_flags_have_passing_reports():

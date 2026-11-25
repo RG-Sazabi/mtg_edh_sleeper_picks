@@ -349,17 +349,23 @@ class _LooRunner:
 
     Incremental path: score every tuple once with the FULL model (all page cards)
     and keep those scores sorted. A held-out model can only change the score of a
-    tuple containing a raw feature whose *signature* -- its canonical form and the
-    weights of the canonical ids -- differs from the full model's. Only tuples
+    tuple containing a raw feature whose *signature* -- its canonical form, the
+    weights of the canonical ids, their identical-carrier groups and their
+    default-inactive status -- differs from the full model's. Only tuples
     containing such a feature are re-scored; the percentile is the full model's
     count corrected by those tuples' old and new scores. This holds for any config
     whose ``canonical`` maps raw features one by one and whose score depends only
-    on the canonical ids, their weights and the inactive set (true for the default
-    model, the denylist, collapse, square-root normalisation and shrinkage --
-    shrinkage simply changes every weight). Every held-out model also re-scores a
-    fixed sample of untouched tuples with the full path and raises
-    ``IncrementalCheckError`` if any differs, so a config breaking the assumption
-    fails loudly instead of being mis-measured.
+    on the canonical ids, their weights, their groups and the inactive set (true
+    for the default model, the denylist, basics exclusion, parent inheritance,
+    collapse, square-root normalisation and shrinkage -- shrinkage moves the page
+    means and so changes every weight, which degenerates to full re-scoring).
+    Basics exclusion and collapsing change which page cards the estimate uses;
+    that needs nothing here, because every held-out model is rebuilt from the
+    remaining page cards by ``analysis.build_model`` itself (no running sums are
+    subtracted), and only candidate *scoring* is incremental. Every held-out
+    model also re-scores a fixed sample of untouched tuples with the full path
+    and raises ``IncrementalCheckError`` if any differs, so a config breaking
+    the assumption fails loudly instead of being mis-measured.
     """
 
     def __init__(self, cmd: Commander, spec: EvalSpec, level: str,
@@ -402,9 +408,21 @@ class _LooRunner:
 
     @staticmethod
     def _signature(model, feat: str):
+        """Everything a raw feature contributes to a score: its canonical form,
+        the weights of the canonical ids, their identical-carrier groups
+        (``collapse_identical`` counts a group once, and ``length_norm``
+        counts groups) and whether they are default-inactive (the denylist).
+        Two models with equal signatures on every feature of a tuple score it
+        identically."""
         canon = model.canonical((feat,))
         weights = model.weights
-        return canon, tuple(weights.get(c) for c in canon)
+        inactive = model.default_inactive
+        return (
+            canon,
+            tuple(weights.get(c) for c in canon),
+            tuple(model.group_members(c) for c in canon),
+            tuple(c in inactive for c in canon),
+        )
 
     def _prepare_incremental(self) -> None:
         model = self.full_model
@@ -438,8 +456,9 @@ class _LooRunner:
     def _counts_incremental(self, model, mine: float) -> tuple[int, int]:
         if not self._incremental_ready:
             self._prepare_incremental()
-        if (model.default_inactive != self.full_model.default_inactive
-                or model.config != self.full_model.config):
+        # A differing default-inactive set is handled feature by feature (it is
+        # part of the signature), so the denylist keeps the fast path.
+        if model.config != self.full_model.config:
             return self._counts_full(model, mine)
         sig = self._signature
         full_sig = self.full_sig
@@ -517,7 +536,9 @@ class _LooRunner:
         return {
             "spearman_score_vs_nfeatures": _spearman(scores, nfeats),
             "pos_weight_share_support_le5": (thin / pos) if pos else None,
-            "n_weighted_features": len(model.weights),
+            # Stats rows: one per weighted feature, or per group once collapsed
+            # (``weights`` then maps every member).
+            "n_weighted_features": len(model.stats),
         }
 
 
