@@ -97,7 +97,7 @@ def test_run_panel_is_deterministic(loaded_bulk):
 
 def test_run_panel_accepts_pages_and_rejects_unknown_holdout(loaded_bulk):
     pages = {"krenko-mob-boss": edhrec_data("krenko-mob-boss")}
-    out = loo.run_panel({"b": analysis.DEFAULT_CONFIG}, slugs=list(pages),
+    out = loo.run_panel({"b": analysis.ScoringConfig()}, slugs=list(pages),
                         pages=pages)
     assert out["fixtures"] == {}  # pages supplied by the caller are not hashed
     assert out["configs"]["b"]["spec"]["label"] == "default"
@@ -216,10 +216,10 @@ def test_cycle_holdout_removes_mates_from_estimation(loaded_bulk):
 
 def test_reference_sqrt_score_matches_definition(loaded_bulk):
     cmd = loo.prepare_commander(edhrec_data("atraxa-praetors-voice"))
-    model = analysis.build_model(cmd.page_cards)
+    model = analysis.build_model(cmd.page_cards, config=analysis.ScoringConfig())
     checked = 0
     for card in cmd.candidates[:300]:
-        feats = model.canonical(analysis.raw_features(card))
+        feats = model.canonical(analysis.raw_features(card, config=model.config))
         hit = [model.weights[f] for f in feats]
         expected = sum(hit) / sqrt(len(hit)) if hit else 0.0
         assert loo.reference_sqrt_score(model, feats) == pytest.approx(
@@ -264,7 +264,7 @@ def test_parse_spec():
                 "ref_length_norm=cube", "length_norm=sqrt,ref_length_norm=sqrt"):
         with pytest.raises(ValueError):
             loo.parse_spec(bad)
-    assert loo.as_spec(analysis.DEFAULT_CONFIG) == loo.EvalSpec()
+    assert loo.as_spec(analysis.ScoringConfig()) == loo.EvalSpec()
     with pytest.raises(TypeError):
         loo.as_spec("length_norm=sqrt")
 
@@ -376,7 +376,8 @@ def test_cli_candidate_run_writes_report_and_exits_on_gate(cli_store, tmp_path,
                                                            capsys):
     out = tmp_path / "r.json"
     code = eval_scoring.main([
-        "--candidate", "ref_length_norm=sqrt", "--slugs", "krenko-mob-boss",
+        "--baseline", "original", "--candidate", "ref_length_norm=sqrt",
+        "--slugs", "krenko-mob-boss",
         "--out", str(out),
     ])
     report = json.loads(out.read_text(encoding="utf-8"))
@@ -472,7 +473,8 @@ def test_report_name_shortens_paths_past_max_path(tmp_path):
 def test_cli_extra_deny_usage_errors(cli_store):
     assert eval_scoring.main(["--candidate", "apply_denylist=true", "--extra-deny",
                               "bogus", "--no-write"]) == 2
-    assert eval_scoring.main(["--candidate", "default", "--extra-deny", "vanilla",
+    assert eval_scoring.main(["--baseline", "original", "--candidate", "default",
+                              "--extra-deny", "vanilla",
                               "--no-write"]) == 2  # needs apply_denylist
     assert eval_scoring.main(["--baseline-report", "--extra-deny", "vanilla",
                               "--no-write"]) == 2

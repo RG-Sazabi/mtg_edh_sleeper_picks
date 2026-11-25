@@ -49,16 +49,16 @@ def atraxa(loaded_bulk):
 
 
 # --------------------------------------------------------------------------
-# Default config is untouched
+# The original config (every WP-2b flag off) adds no keys
 # --------------------------------------------------------------------------
 
 
 def test_default_rows_carry_no_wp2b_keys(policy):
     cards = [_card(f"c{i}", 0.5, 0.3, "zz-a") for i in range(3)]
-    (row,) = analysis.build_model(cards).stats
+    (row,) = analysis.build_model(cards, config=Cfg()).stats
     assert set(row) == {"feature", "kind", "name", "support", "p_x", "p_b", "lift",
                         "weight"}
-    assert analysis.build_model(cards).default_inactive == frozenset()
+    assert analysis.build_model(cards, config=Cfg()).default_inactive == frozenset()
 
 
 # --------------------------------------------------------------------------
@@ -75,7 +75,7 @@ def _deny_set():
 
 
 def test_denied_features_are_default_inactive_not_deleted(policy):
-    plain = analysis.build_model(_deny_set())
+    plain = analysis.build_model(_deny_set(), config=Cfg())
     model = analysis.build_model(_deny_set(), config=DENY)
     assert dict(model.weights) == dict(plain.weights)  # weights unchanged
     rows = {r["feature"]: r for r in model.stats}
@@ -125,15 +125,14 @@ def test_basics_are_excluded_from_estimation(policy):
         for n in ("Forest", "Island", "Swamp")
     ]
     others = [_card(f"c{i}", 0.4, 0.2, "zz-mana") for i in range(3)]
-    kept = analysis.build_model(basics + others)
+    kept = analysis.build_model(basics + others, config=Cfg())
     dropped = analysis.build_model(
         basics + others, config=Cfg(exclude_basics_from_estimation=True)
     )
     assert "otag:eponymous" in kept.weights
     assert "otag:eponymous" not in dropped.weights
-    assert dropped.weights["otag:zz-mana"] == analysis.build_model(others).weights[
-        "otag:zz-mana"
-    ]
+    plain = analysis.build_model(others, config=Cfg())
+    assert dropped.weights["otag:zz-mana"] == plain.weights["otag:zz-mana"]
     # Snow basics are basics; a nonbasic land with a basic land type is not.
     assert analysis._is_basic_land({"type_line": "Basic Snow Land — Forest"})
     assert not analysis._is_basic_land({"type_line": "Land — Forest Island"})
@@ -141,7 +140,8 @@ def test_basics_are_excluded_from_estimation(policy):
 
 def test_atraxa_eponymous_is_carried_only_by_basics(policy, atraxa):
     """PRD 1a acceptance: Atraxa's eponymous weight came from four basic lands."""
-    assert "otag:eponymous" in analysis.build_model(atraxa.page_cards).weights
+    plain = analysis.build_model(atraxa.page_cards, config=Cfg())
+    assert "otag:eponymous" in plain.weights
     model = analysis.build_model(
         atraxa.page_cards, config=Cfg(exclude_basics_from_estimation=True)
     )
@@ -197,7 +197,7 @@ def _collapse_set():
 
 
 def test_identical_carriers_form_one_group(policy):
-    plain = analysis.build_model(_collapse_set())
+    plain = analysis.build_model(_collapse_set(), config=Cfg())
     model = analysis.build_model(_collapse_set(), config=COLLAPSE)
     members = ["otag:cycle-zz-twin", "otag:zz-alpha", "otag:zz-beta"]
     (row,) = [r for r in model.stats if len(r["members"]) > 1]
@@ -336,7 +336,7 @@ def test_shrinkage_formula(policy):
     assert rows["otag:zz-x"]["support"] == 3
     # kappa = 0 is the plain model, exactly.
     assert analysis.build_model(cards, config=Cfg(shrinkage_kappa=0.0)).stats == (
-        analysis.build_model(cards).stats
+        analysis.build_model(cards, config=Cfg()).stats
     )
     # A huge kappa pulls every lift to the page-wide lift log(i_bar / b_bar).
     flat = analysis.build_model(cards, config=Cfg(shrinkage_kappa=1e9))

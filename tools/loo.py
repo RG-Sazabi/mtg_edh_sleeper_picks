@@ -82,7 +82,8 @@ class EvalSpec:
     The reference variant is a test oracle, never a product setting.
     """
 
-    config: analysis.ScoringConfig = analysis.DEFAULT_CONFIG
+    # The original model; label() names the overrides of it ("default" = none).
+    config: analysis.ScoringConfig = analysis.ScoringConfig()
     ref_length_norm: str = "none"
 
     def __post_init__(self):

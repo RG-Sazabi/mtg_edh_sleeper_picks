@@ -19,6 +19,9 @@ SEAM_PAGES = [
     "krenko-mob-boss",
     "thrasios-triton-hero-tymna-the-weaver",
 ]
+# The legacy functions are the original model: ScoringConfig() with every
+# WP-2b flag off (DEFAULT_CONFIG is the shipped, flipped config).
+LEGACY = analysis.ScoringConfig()
 PANEL_COMMANDERS = {
     "vazi-keen-negotiator": ["Vazi, Keen Negotiator"],
     "krenko-mob-boss": ["Krenko, Mob Boss"],
@@ -45,7 +48,7 @@ def _scoring_set(slug):
 @pytest.mark.parametrize("slug", SEAM_PAGES)
 def test_model_matches_legacy_scoring_exactly(slug, loaded_bulk):
     cards, pool = _scoring_set(slug)
-    model = analysis.build_model(cards)
+    model = analysis.build_model(cards, config=LEGACY)
     weights = analysis.compute_feature_weights(cards)
     assert model.weights == weights
     assert dict(model.weights) == weights
@@ -54,7 +57,7 @@ def test_model_matches_legacy_scoring_exactly(slug, loaded_bulk):
 
     for card in cards + pool:
         assert model.score(card) == analysis.score_card(card, weights), card["name"]
-        feats = model.canonical(analysis.raw_features(card))
+        feats = model.canonical(analysis.raw_features(card, config=LEGACY))
         assert model.breakdown_features(feats) == analysis.score_breakdown(
             card, weights
         ), card["name"]
@@ -71,13 +74,13 @@ def test_model_matches_legacy_scoring_exactly(slug, loaded_bulk):
 def test_model_matches_legacy_at_other_levels(level, include_types, loaded_bulk):
     cards, pool = _scoring_set("the-ur-dragon")
     kw = {"level": level, "include_types": include_types}
-    model = analysis.build_model(cards, **kw)
+    model = analysis.build_model(cards, config=LEGACY, **kw)
     weights = analysis.compute_feature_weights(cards, **kw)
     assert model.weights == weights
     for card in cards + pool:
         assert model.score(card) == analysis.score_card(card, weights, **kw)
         assert analysis.card_features(card, **kw) == list(
-            analysis.raw_features(card, **kw)
+            analysis.raw_features(card, config=LEGACY, **kw)
         )
 
 
@@ -85,7 +88,7 @@ def test_model_matches_legacy_with_forced_inclusion(loaded_bulk):
     cards, pool = _scoring_set("atraxa-praetors-voice")
     for c in cards[::4]:
         c["forced_inclusion"] = 1.0
-    model = analysis.build_model(cards)
+    model = analysis.build_model(cards, config=LEGACY)
     weights = analysis.compute_feature_weights(cards)
     assert model.weights == weights
     for card in pool:
@@ -105,7 +108,7 @@ def test_custom_min_support_and_eps_match_legacy(loaded_bulk):
 def test_score_cards_unchanged_by_seam(loaded_bulk):
     """score_cards (the route's ranking) equals ranking by model.score."""
     cards, pool = _scoring_set("atraxa-praetors-voice")
-    model = analysis.build_model(cards)
+    model = analysis.build_model(cards, config=LEGACY)
     ranked = analysis.score_cards(pool, dict(model.weights), set())
     by_model = sorted(
         (c for c in pool if model.score(c) > 0),
@@ -117,9 +120,9 @@ def test_score_cards_unchanged_by_seam(loaded_bulk):
 
 def test_inactive_features_are_removed(loaded_bulk):
     cards, pool = _scoring_set("atraxa-praetors-voice")
-    model = analysis.build_model(cards)
+    model = analysis.build_model(cards, config=LEGACY)
     card = max(pool, key=model.score)
-    feats = model.canonical(analysis.raw_features(card))
+    feats = model.canonical(analysis.raw_features(card, config=LEGACY))
     top_feature, top_weight = model.breakdown_features(feats)[0]
     muted = frozenset({top_feature})
     assert model.score(card, inactive=muted) == pytest.approx(
@@ -132,7 +135,7 @@ def test_inactive_features_are_removed(loaded_bulk):
 
 def test_canonical_keeps_only_weighted_features_in_order(loaded_bulk):
     cards, pool = _scoring_set("atraxa-praetors-voice")
-    model = analysis.build_model(cards)
+    model = analysis.build_model(cards, config=LEGACY)
     for card in pool[:200]:
         raw = analysis.raw_features(card)
         canon = model.canonical(raw)
@@ -149,7 +152,7 @@ def test_raw_features_are_sorted_tuples(loaded_bulk):
 
 def test_model_is_immutable(loaded_bulk):
     cards, _ = _scoring_set("atraxa-praetors-voice")
-    model = analysis.build_model(cards)
+    model = analysis.build_model(cards, config=LEGACY)
     with pytest.raises(AttributeError):
         model.level = "Fine"
     with pytest.raises(TypeError):

@@ -132,7 +132,12 @@ class ScoringConfig:
     eps: float = 1e-4
 
 
-DEFAULT_CONFIG = ScoringConfig()
+# The shipped scoring config. Each flag here was flipped on its own committed
+# gate report in tools/eval_results/ (tools/eval_scoring.flags_without_passing_
+# report; the denylist by the named exemption in GATE_EXEMPTIONS).
+DEFAULT_CONFIG = ScoringConfig(
+    apply_denylist=True,
+)
 
 _LENGTH_NORMS = ("none", "sqrt")
 

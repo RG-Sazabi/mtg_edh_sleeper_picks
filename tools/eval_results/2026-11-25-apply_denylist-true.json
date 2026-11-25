@@ -1,6 +1,6 @@
 {
  "kind": "candidate",
- "generated_at": "2026-11-25T16:33:28+00:00",
+ "generated_at": "2026-11-25T19:53:48+00:00",
  "bulk_as_of": "2026-11-25T10:06:33.158+00:00",
  "bulk_card_count": 35420,
  "fixtures_sha256": {
@@ -14,15 +14,15 @@
  "include_types": false,
  "gate_tolerance_cards": 3,
  "runtime_seconds": {
-  "total": 109.1,
+  "total": 109.0,
   "per_config": {
    "card": {
-    "baseline": 26.54,
-    "candidate": 26.22
+    "baseline": 26.62,
+    "candidate": 26.6
    },
    "cycle": {
-    "baseline": 26.99,
-    "candidate": 27.74
+    "baseline": 27.38,
+    "candidate": 26.72
    }
   }
  },
@@ -176,7 +176,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1,
        "n_with_cycle_mates": 0,
-       "seconds": 6.28,
+       "seconds": 6.35,
        "cards": [
         ["Tireless Provisioner", 0.45359, 0.625518, 1.695118, 0.733873, 1, true, false],
         ["Mirkwood Bats", 0.497924, 0.608942, 3.404378, 0.95265, 1, true, false],
@@ -466,7 +466,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1,
        "n_with_cycle_mates": 0,
-       "seconds": 8.53,
+       "seconds": 8.15,
        "cards": [
         ["Flux Channeler", 0.170952, 0.406964, 0.253074, 0.85099, 1, true, false],
         ["Bloated Contaminator", 0.136321, 0.347499, 0.446362, 0.987925, 1, true, false],
@@ -786,7 +786,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1,
        "n_with_cycle_mates": 0,
-       "seconds": 8.83,
+       "seconds": 8.54,
        "cards": [
         ["Dragonspeaker Shaman", 0.514363, 0.572689, 2.286513, 0.890002, 1, true, false],
         ["Old Gnawbone", 0.503635, 0.565406, 3.402481, 0.98061, 1, true, false],
@@ -1061,7 +1061,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1,
        "n_with_cycle_mates": 0,
-       "seconds": 2.9,
+       "seconds": 3.58,
        "cards": [
         ["Krenko, Tin Street Kingpin", 0.487414, 0.62379, 1.590158, 0.833536, 1, true, false],
         ["Hobgoblin Bandit Lord", 0.529851, 0.620607, 4.364729, 0.997835, 1, true, false],
@@ -1286,7 +1286,7 @@
        ]
       }
      },
-     "seconds": 26.54,
+     "seconds": 26.62,
      "pooled": {
       "n_page": 1009,
       "n_hi": 252,
@@ -1348,7 +1348,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1,
        "n_with_cycle_mates": 0,
-       "seconds": 6.08,
+       "seconds": 6.2,
        "cards": [
         ["Tireless Provisioner", 0.45359, 0.625518, 1.695118, 0.752552, 1, true, false],
         ["Mirkwood Bats", 0.497924, 0.608942, 3.404378, 0.959003, 1, true, false],
@@ -1638,7 +1638,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1,
        "n_with_cycle_mates": 0,
-       "seconds": 8.71,
+       "seconds": 8.53,
        "cards": [
         ["Flux Channeler", 0.170952, 0.406964, 0.253074, 0.898044, 1, true, false],
         ["Bloated Contaminator", 0.136321, 0.347499, 0.322695, 0.96317, 1, true, false],
@@ -1958,7 +1958,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1,
        "n_with_cycle_mates": 0,
-       "seconds": 8.61,
+       "seconds": 8.92,
        "cards": [
         ["Dragonspeaker Shaman", 0.514363, 0.572689, 2.115044, 0.875499, 1, true, false],
         ["Old Gnawbone", 0.503635, 0.565406, 2.331295, 0.913829, 1, true, false],
@@ -2233,7 +2233,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1,
        "n_with_cycle_mates": 0,
-       "seconds": 2.82,
+       "seconds": 2.95,
        "cards": [
         ["Krenko, Tin Street Kingpin", 0.487414, 0.62379, 1.387312, 0.807765, 1, true, false],
         ["Hobgoblin Bandit Lord", 0.529851, 0.620607, 4.364729, 0.998241, 1, true, false],
@@ -2458,7 +2458,7 @@
        ]
       }
      },
-     "seconds": 26.22,
+     "seconds": 26.6,
      "pooled": {
       "n_page": 1009,
       "n_hi": 252,
@@ -2537,7 +2537,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1.255813953488372,
        "n_with_cycle_mates": 44,
-       "seconds": 6.55,
+       "seconds": 7.08,
        "cards": [
         ["Tireless Provisioner", 0.45359, 0.625518, 1.695118, 0.733873, 1, true, false],
         ["Mirkwood Bats", 0.497924, 0.608942, 3.404378, 0.95265, 1, true, false],
@@ -2827,7 +2827,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1.5069444444444444,
        "n_with_cycle_mates": 64,
-       "seconds": 8.45,
+       "seconds": 8.22,
        "cards": [
         ["Flux Channeler", 0.170952, 0.406964, 0.253074, 0.85099, 1, true, false],
         ["Bloated Contaminator", 0.136321, 0.347499, 0.446362, 0.987925, 1, true, false],
@@ -3147,7 +3147,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 2.045267489711934,
        "n_with_cycle_mates": 66,
-       "seconds": 9.33,
+       "seconds": 9.37,
        "cards": [
         ["Dragonspeaker Shaman", 0.514363, 0.572689, 2.286513, 0.890002, 1, true, false],
         ["Old Gnawbone", 0.503635, 0.565406, 3.402481, 0.98061, 1, true, false],
@@ -3422,7 +3422,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1,
        "n_with_cycle_mates": 0,
-       "seconds": 2.66,
+       "seconds": 2.71,
        "cards": [
         ["Krenko, Tin Street Kingpin", 0.487414, 0.62379, 1.590158, 0.833536, 1, true, false],
         ["Hobgoblin Bandit Lord", 0.529851, 0.620607, 4.364729, 0.997835, 1, true, false],
@@ -3647,7 +3647,7 @@
        ]
       }
      },
-     "seconds": 26.99,
+     "seconds": 27.38,
      "pooled": {
       "n_page": 1009,
       "n_hi": 252,
@@ -3709,7 +3709,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1.255813953488372,
        "n_with_cycle_mates": 44,
-       "seconds": 6.73,
+       "seconds": 6.9,
        "cards": [
         ["Tireless Provisioner", 0.45359, 0.625518, 1.695118, 0.752552, 1, true, false],
         ["Mirkwood Bats", 0.497924, 0.608942, 3.404378, 0.959003, 1, true, false],
@@ -3999,7 +3999,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1.5069444444444444,
        "n_with_cycle_mates": 64,
-       "seconds": 9.17,
+       "seconds": 8.09,
        "cards": [
         ["Flux Channeler", 0.170952, 0.406964, 0.253074, 0.898044, 1, true, false],
         ["Bloated Contaminator", 0.136321, 0.347499, 0.322695, 0.96317, 1, true, false],
@@ -4319,7 +4319,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 2.045267489711934,
        "n_with_cycle_mates": 66,
-       "seconds": 9.35,
+       "seconds": 8.72,
        "cards": [
         ["Dragonspeaker Shaman", 0.514363, 0.572689, 2.115044, 0.875499, 1, true, false],
         ["Old Gnawbone", 0.503635, 0.565406, 2.331295, 0.913829, 1, true, false],
@@ -4594,7 +4594,7 @@
        "missing_from_bulk": [],
        "mean_dropped": 1,
        "n_with_cycle_mates": 0,
-       "seconds": 2.49,
+       "seconds": 3.01,
        "cards": [
         ["Krenko, Tin Street Kingpin", 0.487414, 0.62379, 1.387312, 0.807765, 1, true, false],
         ["Hobgoblin Bandit Lord", 0.529851, 0.620607, 4.364729, 0.998241, 1, true, false],
@@ -4819,7 +4819,7 @@
        ]
       }
      },
-     "seconds": 27.74,
+     "seconds": 26.72,
      "pooled": {
       "n_page": 1009,
       "n_hi": 252,

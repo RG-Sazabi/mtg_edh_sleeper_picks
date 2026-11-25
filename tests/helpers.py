@@ -131,14 +131,24 @@ def score_page(data: dict):
     details = scryfall.get_cards_collection([c["name"] for c in cards])
     for c in cards:
         c.update(details.get(c["name"], scryfall._empty_card_details()))
-    stats = analysis.compute_feature_stats(cards)
-    weights = {s["feature"]: s["weight"] for s in stats}
+    # The shipped model (analysis.DEFAULT_CONFIG, its default-inactive set), not
+    # the legacy plain-sum wrappers, so the golden list follows the scoring flips.
+    model = analysis.build_model(cards, config=analysis.DEFAULT_CONFIG)
+    stats = [dict(s) for s in model.stats]
     pool = scryfall.get_color_identity_pool(info["color_identity"])
     exclude = {analysis.normalize_name(info["name"])}
     exclude |= {
         analysis.normalize_name(c["name"]) for c in edhrec.commanders_from_data(data)
     }
-    return cards, stats, analysis.score_cards(pool, weights, exclude)
+    slept_on = []
+    for card in pool:
+        if analysis.normalize_name(card["name"]) in exclude:
+            continue
+        score = model.score(card)
+        if score > 0:
+            slept_on.append({**card, "buzzword_score": score})
+    slept_on.sort(key=lambda c: c["buzzword_score"], reverse=True)
+    return cards, stats, slept_on
 
 
 _GRID_RE = re.compile(

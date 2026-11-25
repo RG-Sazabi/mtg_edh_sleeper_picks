@@ -278,12 +278,20 @@ def test_cached_payload_unchanged_by_a_deck_request(loaded_bulk, fake_http):
 
 def test_mutes_rerank_from_cache_and_never_return_non_positive(loaded_bulk, fake_http):
     base = _resolve()
-    top_feature = base.model.stats[0]["feature"]
-    muted = _resolve(f"mute={top_feature},not-a-feature")
-    assert muted.inactive == frozenset({top_feature})
+    model = base.model
+    # The strongest feature that is on by default; muted with every member of
+    # its identical-carrier group (mutes act per member, as the UI sends them).
+    top_feature = next(
+        s["feature"] for s in model.stats if s["feature"] not in model.default_inactive
+    )
+    group = ",".join(model.group_members(top_feature))
+    muted = _resolve(f"mute={group},not-a-feature")
+    assert muted.inactive == model.default_inactive | set(
+        model.group_members(top_feature)
+    )
     assert muted.pool is base.pool
     assert muted.ranking is not base.ranking
-    assert _resolve(f"mute={top_feature}").ranking is muted.ranking  # cached
+    assert _resolve(f"mute={group}").ranking is muted.ranking  # cached
     assert _resolve("mute=not-a-feature").ranking is base.ranking  # ignored
     so = muted.slept_on()
     shown = so["top"] + [c for s in so["sections"] for c in s["cards"]]
@@ -303,7 +311,7 @@ def test_rescored_ranking_equals_full_recompute(loaded_bulk, fake_http):
     base = _resolve()
     feats = [s["feature"] for s in base.model.stats[:3]]
     muted = _resolve("mute=" + ",".join(feats))
-    inactive = frozenset(feats)
+    inactive = base.model.default_inactive | frozenset(feats)
     expected = [base.model.score_features(f, inactive) for f in base.pool.feats]
     assert list(muted.ranking.scores) == expected
 
