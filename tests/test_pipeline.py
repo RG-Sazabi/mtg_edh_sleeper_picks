@@ -1,10 +1,7 @@
-"""Milestone 1 WP-1: payload caches, the commander-view pipeline and its parity
-with the pre-WP-1 route."""
+"""Milestone 1 WP-1: payload caches, the commander-view pipeline and the page
+context."""
 
 import copy
-import gzip
-import json
-from pathlib import Path
 from urllib.parse import parse_qsl
 
 import pytest
@@ -125,18 +122,18 @@ def test_parsers_do_not_mutate_the_cached_payload(fake_http, loaded_bulk):
 
 
 # --------------------------------------------------------------------------
-# Parity with the pre-WP-1 route (snapshots recorded before any WP-1 change)
+# Page context (the pre-WP-1 parity snapshots were retired at the M1 scoring
+# flip: they pinned the old scores, which now change on purpose)
 # --------------------------------------------------------------------------
 
-SNAPSHOTS = Path(__file__).parent / "snapshots"
-PARITY_CASES = {
+CONTEXT_CASES = {
     "atraxa": "/commander/atraxa-praetors-voice",
     "thrasios_tymna": "/commander/thrasios-triton-hero-tymna-the-weaver",
     "thrasios_tymna_deck": (
         "/commander/thrasios-triton-hero-tymna-the-weaver?deck=1727139"
     ),
 }
-# Fields WP-1 adds to every rendered card dict (absent from the snapshots).
+# Fields WP-1 added to every rendered card dict.
 NEW_CARD_FIELDS = {
     "edhrec_has_data",
     "price_unknown",
@@ -145,32 +142,6 @@ NEW_CARD_FIELDS = {
     "contrib",
     "sections",
 }
-
-
-def _jsonable(value):
-    if isinstance(value, dict):
-        return {str(k): _jsonable(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_jsonable(v) for v in value]
-    return value
-
-
-def _assert_superset(new, old, path="ctx"):
-    """``new`` equals ``old`` on every key ``old`` has (recursively); extra
-    keys in ``new`` are allowed (WP-1's additive fields and context keys)."""
-    if isinstance(old, dict):
-        assert isinstance(new, dict), path
-        missing = set(old) - set(new)
-        assert not missing, f"{path}: missing keys {sorted(missing)}"
-        for k in old:
-            _assert_superset(new[k], old[k], f"{path}.{k}")
-    elif isinstance(old, list):
-        assert isinstance(new, list), path
-        assert len(new) == len(old), f"{path}: {len(new)} items, expected {len(old)}"
-        for i, (n, o) in enumerate(zip(new, old)):
-            _assert_superset(n, o, f"{path}[{i}]")
-    else:
-        assert new == old, f"{path}: {new!r} != {old!r}"
 
 
 def capture_context(url, monkeypatch):
@@ -194,38 +165,28 @@ def capture_context(url, monkeypatch):
 LEGACY_KEYS = ("overall_pool", "top_overall_n", "type_sections", "feature_weights")
 
 
-def _strip_features(value):
-    if isinstance(value, dict):
-        return {k: _strip_features(v) for k, v in value.items() if k != "features"}
-    if isinstance(value, list):
-        return [_strip_features(v) for v in value]
-    return value
-
-
-@pytest.mark.parametrize("name", sorted(PARITY_CASES))
-def test_page_context_matches_pre_wp1_route(name, loaded_bulk, fake_http, monkeypatch):
-    with gzip.open(SNAPSHOTS / f"route_context_{name}.json.gz", "rt") as fh:
-        old = json.load(fh)
-    new = _jsonable(capture_context(PARITY_CASES[name], monkeypatch))
-    legacy = {k: old.pop(k) for k in LEGACY_KEYS}
-    _assert_superset(new, _strip_features(old))
+@pytest.mark.parametrize("name", sorted(CONTEXT_CASES))
+def test_page_context_shape_and_default_top10(name, loaded_bulk, fake_http,
+                                              monkeypatch):
+    ctx = capture_context(CONTEXT_CASES[name], monkeypatch)
     for key in LEGACY_KEYS:
-        assert key not in new
-    # The server-selected Top 10 is the pre-WP-1 score order filtered by the
-    # default selection (inclusion cap 10%, cards in the linked deck hidden).
-    expected = [
-        c["name"]
-        for c in legacy["overall_pool"]
-        if c["edhrec_inclusion"] <= 0.10 and not c.get("in_deck")
-    ][:10]
-    assert [c["name"] for c in new["slept_on"]["top"]] == expected
+        assert key not in ctx
+    # The server-selected Top 10 is the score order under the default selection
+    # (inclusion cap 10%, cards in the linked deck hidden).
+    top = ctx["slept_on"]["top"]
+    assert len(top) == 10
+    scores = [c["buzzword_score"] for c in top]
+    assert scores == sorted(scores, reverse=True) and scores[-1] > 0
+    for card in top:
+        assert card["edhrec_inclusion"] <= 0.10 and not card["in_deck"]
     # The additive fields are on every rendered card; `features` is gone.
-    cards = new["slept_on"]["top"] + new["edhrec_cards"] + new["deck_cards"]
-    cards += [c for sec in new["slept_on"]["sections"] for c in sec["cards"]]
-    cards += [c for sec in new["featured"] for c in sec["cards"]]
+    cards = top + ctx["edhrec_cards"] + ctx["deck_cards"]
+    cards += [c for sec in ctx["slept_on"]["sections"] for c in sec["cards"]]
+    cards += [c for sec in ctx["featured"] for c in sec["cards"]]
     assert all("features" not in c for c in cards)
     for card in cards:
         assert NEW_CARD_FIELDS <= set(card), card["name"]
+    assert bool(ctx["deck_cards"]) == name.endswith("_deck")
 
 
 def test_page_context_gains_selection_keys(loaded_bulk, fake_http, monkeypatch):
