@@ -1,0 +1,144 @@
+{% from "_stats.html" import fit_line, inclusion_line, price_line %}
+{#
+  Card detail fragment (WP-5): the body of GET /commander/<slug>/card/<oracle_id>,
+  shown inside the overlay that static/js/card-detail.js creates. Context from
+  services/card_detail.build_detail. The Fit / inclusion / price lines come from
+  the shared _stats.html macros, so their wording follows the tiles.
+
+  Hooks for card-detail.js:
+    .cd-fragment[data-error]   error fragment (message in the attribute and body)
+    #cd-title                  dialog label
+    .js-cd-flip                swap front / back image (DFCs)
+    .js-cd-copy, .js-cd-shortlist   trigger the tile's own buttons
+    .js-cd-open[data-oracle-id]     open a comparable's detail in place
+#}
+{% if error %}
+<div class="cd-fragment cd-fragment-error" data-error="{{ error }}" data-ms="{{ ms }}">
+  <p class="cd-error-msg">{{ error }}</p>
+</div>
+{% else %}
+{% set bd = breakdown %}
+<article class="cd-fragment" data-oracle-id="{{ card.oracle_id }}" data-name="{{ card.name }}"
+         data-score="{{ card.buzzword_score }}" data-total="{{ bd.total }}"
+         data-in-deck="{{ 1 if card.in_deck else 0 }}" data-ms="{{ ms }}">
+  <div class="cd-layout">
+    <div class="cd-media">
+      {% if images.front %}
+      <img class="cd-image" data-face="front" src="{{ images.front }}" alt="{{ card.name }}" width="488" height="680">
+      {% else %}
+      <div class="cd-image cd-image-missing" data-face="front">No image available</div>
+      {% endif %}
+      {% if images.back %}
+      <img class="cd-image" data-face="back" src="{{ images.back }}" alt="{{ card.name }} (back face)" width="488" height="680" loading="lazy" hidden>
+      <button type="button" class="cd-btn js-cd-flip" aria-pressed="false">Show back face</button>
+      {% endif %}
+      {% if images.back_note %}<p class="cd-note">{{ images.back_note }}</p>{% endif %}
+    </div>
+
+    <div class="cd-main">
+      <header class="cd-head">
+        <h2 id="cd-title">{{ card.name }}</h2>
+        <div class="cd-badges">
+          {% if is_commander %}<span class="cd-badge cd-badge-commander">Commander</span>{% endif %}
+          {% if card.in_deck %}<span class="cd-badge cd-badge-deck">In your deck</span>{% endif %}
+          {% if card.in_edhrec %}<span class="cd-badge cd-badge-edhrec">In EDHRec list</span>
+          {% else %}<span class="cd-badge cd-badge-off">Not in EDHRec list</span>{% endif %}
+        </div>
+      </header>
+
+      <section class="cd-faces" aria-label="Rules text">
+        {% for face in faces %}
+        <div class="cd-face">
+          {% if faces | length > 1 %}<h3 class="cd-face-name">{{ face.name }}</h3>{% endif %}
+          <div class="cd-face-line">
+            {% if face.type_line %}<span class="cd-type">{{ face.type_line }}</span>{% endif %}
+            {% if face.mana_symbols %}<span class="cd-cost" aria-label="Mana cost {{ face.mana_cost }}" title="{{ face.mana_cost }}">{% for sym in face.mana_symbols %}<span class="cd-sym" aria-hidden="true">{{ sym }}</span>{% endfor %}</span>{% endif %}
+          </div>
+          {% if face.oracle_text %}<p class="cd-text">{{ face.oracle_text }}</p>
+          {% else %}<p class="cd-text cd-text-empty">No rules text.</p>{% endif %}
+        </div>
+        {% endfor %}
+      </section>
+
+      <div class="cd-stats">
+        {{ fit_line(card) }}
+        {{ inclusion_line(card, sample) }}
+        {{ price_line(card) }}
+        <span class="stat">{{ (card.rarity or "unknown rarity") | capitalize }}{% if card.ever_common and card.rarity != "common" %} · printed at common{% endif %}</span>
+        {% if card.edhrec_rank %}<span class="stat">EDHRec rank #{{ "{:,}".format(card.edhrec_rank) }} overall</span>{% endif %}
+        <span class="stat cd-raw" title="Raw score and its rank among the {{ '{:,}'.format(pool_size) }} cards in this commander's colour identity">Raw score {{ "%.3f" | format(card.buzzword_score) }} · #{{ "{:,}".format(card.fit_rank) }} of {{ "{:,}".format(pool_size) }}</span>
+      </div>
+
+      <div class="cd-actions">
+        <button type="button" class="cd-btn js-cd-copy">Copy name</button>
+        <button type="button" class="cd-btn js-cd-shortlist" aria-pressed="false">Add to shortlist</button>
+        {% if links.scryfall %}<a class="cd-link" href="{{ links.scryfall }}" target="_blank" rel="noopener">Scryfall</a>{% endif %}
+        {% if links.edhrec_card %}<a class="cd-link" href="{{ links.edhrec_card }}" target="_blank" rel="noopener">EDHRec card page</a>{% endif %}
+        <a class="cd-link" href="{{ links.edhrec_commander }}" target="_blank" rel="noopener">{{ commander or "Commander" }} on EDHRec</a>
+      </div>
+
+      <section class="cd-section cd-breakdown" aria-labelledby="cd-breakdown-h">
+        <h3 id="cd-breakdown-h">Why it scored</h3>
+        <p class="cd-summary">
+          Total <strong class="cd-total">{{ "%.3f" | format(bd.total) }}</strong>
+          from {{ bd.active_count }} active feature{{ "" if bd.active_count == 1 else "s" }}
+          {%- if bd.inactive_count %}; {{ bd.inactive_count }} switched off{% endif %}.
+          {% if bd.normalised %}The total is normalised (plain sum of the active weights: {{ "%.3f" | format(bd.active_sum) }}).{% endif %}
+        </p>
+        {% if bd.rows %}
+        <table class="cd-table">
+          <thead><tr><th scope="col">Feature</th><th scope="col" class="cd-num">Weight</th><th scope="col">State</th></tr></thead>
+          <tbody>
+          {% for row in bd.rows %}
+            <tr class="cd-row{{ ' cd-row-off' if not row.active }}" data-feature="{{ row.feature }}" data-weight="{{ row.weight }}" data-state="{{ row.state }}">
+              <td>
+                {% if row.kind %}<span class="cd-kind cd-kind-{{ row.kind }}">{{ row.kind }}</span>{% endif %}
+                <span class="cd-feature-name">{{ row.name }}</span>
+                {% if row.description %}<span class="cd-desc">{{ row.description }}</span>{% endif %}
+              </td>
+              <td class="cd-num">{{ "%+.3f" | format(row.weight) }}</td>
+              <td class="cd-state">{% if row.active %}Counted{% elif row.state == "muted" %}Muted{% else %}Off by default{% if row.deny_category %} ({{ row.deny_category }}){% endif %}{% endif %}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <p class="cd-empty">This card carries none of the features this commander's model weights.</p>
+        {% endif %}
+        {% if unweighted %}
+        <details class="cd-unweighted">
+          <summary>{{ unweighted | length }} other feature{{ "" if unweighted | length == 1 else "s" }} with no weight for this commander</summary>
+          <p>{% for f in unweighted %}<span class="cd-chip">{{ f.split(":", 1)[-1] }}</span>{% endfor %}</p>
+        </details>
+        {% endif %}
+      </section>
+
+      <section class="cd-section cd-plays-like" aria-labelledby="cd-plays-h">
+        <h3 id="cd-plays-h">Plays like</h3>
+        {% if plays_like %}
+        <p class="cd-summary">EDHRec recommendations for {{ commander }} sharing the most weighted features with this card.</p>
+        <ol class="cd-comparables">
+          {% for c in plays_like %}
+          <li class="cd-comparable" data-name="{{ c.name }}" data-similarity="{{ c.similarity }}">
+            {% if c.image_uri %}<img class="cd-thumb" src="{{ c.image_uri }}" alt="" width="73" height="102" loading="lazy">{% endif %}
+            <div class="cd-comparable-body">
+              {% if c.oracle_id %}<button type="button" class="cd-comparable-name js-cd-open" data-oracle-id="{{ c.oracle_id }}" data-name="{{ c.name }}">{{ c.name }}</button>
+              {% else %}<strong class="cd-comparable-name">{{ c.name }}</strong>{% endif %}
+              {% if c.in_deck %}<span class="cd-badge cd-badge-deck">In deck</span>{% endif %}
+              <span class="cd-comparable-meta">In {{ "%.1f" | format(c.edhrec_inclusion * 100) }}% of decks · shared weight {{ "%+.3f" | format(c.similarity) }}</span>
+              <span class="cd-shared">
+                {% for f, w in c.shared[:4] %}<span class="cd-chip" title="{{ f }}">{{ f.split(":", 1)[-1] }} <span class="cd-chip-w">{{ "%+.3f" | format(w) }}</span></span>{% endfor %}
+                {% if c.shared | length > 4 %}<span class="cd-chip cd-chip-more" title="{% for f, w in c.shared[4:] %}{{ f.split(':', 1)[-1] }} {{ '%+.3f' | format(w) }}{{ ', ' if not loop.last }}{% endfor %}">+{{ c.shared | length - 4 }} more</span>{% endif %}
+              </span>
+            </div>
+          </li>
+          {% endfor %}
+        </ol>
+        {% else %}
+        <p class="cd-empty">No close comparable: no EDHRec recommendation shares a positively weighted feature with this card.</p>
+        {% endif %}
+      </section>
+    </div>
+  </div>
+</article>
+{% endif %}

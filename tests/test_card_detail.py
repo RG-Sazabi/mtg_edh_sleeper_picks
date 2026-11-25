@@ -7,14 +7,15 @@ score value: tests assert structure and invariants (totals equal the tile's
 score, ordering rules, mute handling).
 """
 
-
+import html
 import json
-
+import re
 from urllib.parse import parse_qsl
 
 import pytest
 from werkzeug.datastructures import MultiDict
 
+import app as app_module
 from services import analysis, bulk, card_detail, pipeline
 
 ATRAXA = "atraxa-praetors-voice"
@@ -334,3 +335,137 @@ def test_build_detail_dfc_has_both_faces(loaded_bulk, fake_http):
     detail = card_detail.build_detail(resolved, rec["oracle_id"])
     assert len(detail["faces"]) == 2
     assert detail["images"]["back"] and "/back/" in detail["images"]["back"]
+
+
+# --------------------------------------------------------------------------
+# Route
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def client(loaded_bulk, fake_http):
+    app_module.app.config["TESTING"] = True
+    with app_module.app.test_client() as c:
+        yield c
+
+
+_TILE_RE = re.compile(
+    r'<div class="card-item"[^>]*?data-oracle-id="([^"]+)"[^>]*?data-score="([^"]*)"'
+    r"[^>]*?data-contrib='([^']*)'",
+    re.S,
+)
+_ROW_RE = re.compile(
+    r'<tr class="cd-row[^"]*" data-feature="([^"]+)" data-weight="([^"]+)" '
+    r'data-state="([^"]+)"'
+)
+
+
+def _tiles(client, url) -> list[tuple[str, float, list]]:
+    text = client.get(url).get_data(as_text=True)
+    return [
+        (oid, float(score), json.loads(html.unescape(contrib)))
+        for oid, score, contrib in _TILE_RE.findall(text)
+    ]
+
+
+def _detail(client, url):
+    resp = client.get(url)
+    return resp, resp.get_data(as_text=True)
+
+
+def _total(text) -> float:
+    return float(re.search(r'data-total="([^"]+)"', text).group(1))
+
+
+def test_route_renders_every_section(client):
+    oid, score, contrib = _tiles(client, f"/commander/{ATRAXA}/panel/slept-on")[0]
+    resp, text = _detail(client, f"/commander/{ATRAXA}/card/{oid}")
+    assert resp.status_code == 200
+    assert resp.headers["Cache-Control"] == "no-store"
+    for marker in (
+        'id="cd-title"', "cd-faces", "cd-text", "stat-fit", "stat-inclusion",
+        "stat-price", "cd-breakdown", "cd-plays-like", "js-cd-copy",
+        "js-cd-shortlist",
+        'href="https://scryfall.com/',
+        'href="https://edhrec.com/cards/',
+        'href="https://edhrec.com/commanders/atraxa-praetors-voice"',
+    ):
+        assert marker in text, marker
+    assert text.count('target="_blank" rel="noopener"') == 3
+    assert _total(text) == pytest.approx(score)
+    rows = _ROW_RE.findall(text)
+    assert [[f, pytest.approx(float(w))] for f, w, _ in rows[: len(contrib)]] == contrib
+    assert re.search(r'data-ms="\d+"', text)
+
+
+def test_route_from_edhrec_and_deck_tabs(client):
+    for panel in ("edhrec", "deck"):
+        url = f"/commander/{THRASIOS}/panel/{panel}?{DECK}"
+        for oid, score, _ in _tiles(client, url)[:3]:
+            resp, text = _detail(client, f"/commander/{THRASIOS}/card/{oid}?{DECK}")
+            assert resp.status_code == 200, (panel, oid)
+            assert _total(text) == pytest.approx(score)
+            if panel == "deck":
+                assert 'data-in-deck="1"' in text and "In your deck" in text
+
+
+def test_route_honours_mutes(client):
+    oid, score, contrib = _tiles(client, f"/commander/{ATRAXA}/panel/slept-on")[0]
+    feature = contrib[0][0]
+    muted_tiles = _tiles(client, f"/commander/{ATRAXA}/panel/edhrec?mute={feature}")
+    resp, text = _detail(client, f"/commander/{ATRAXA}/card/{oid}?mute={feature}")
+    assert resp.status_code == 200
+    states = {f: s for f, _, s in _ROW_RE.findall(text)}
+    assert states[feature] == card_detail.STATE_MUTED
+    assert _total(text) < score
+    # A muted detail's total equals the muted tile wherever the card is shown.
+    by_id = {t[0]: t[1] for t in muted_tiles}
+    if oid in by_id:
+        assert _total(text) == pytest.approx(by_id[oid])
+    # Unknown mute ids are ignored.
+    _, plain = _detail(client, f"/commander/{ATRAXA}/card/{oid}?mute=otag:no-such-tag")
+    assert _total(plain) == pytest.approx(score)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"/commander/{ATRAXA}/card/00000000-0000-0000-0000-000000000000",
+        f"/commander/{ATRAXA}/card/not-a-card",
+        "/commander/no-such-commander/card/cbe3a4e7-5dbe-4f58-8ee6-a1762b65acfd",
+    ],
+)
+def test_route_404_is_a_small_error_fragment(client, url):
+    resp, text = _detail(client, url)
+    assert resp.status_code == 404
+    assert 'data-error="' in text and "cd-fragment-error" in text
+    assert "<html" not in text.lower()
+
+
+def test_route_clamps_invalid_parameters(client):
+    oid, score, _ = _tiles(client, f"/commander/{ATRAXA}/panel/slept-on")[0]
+    bad = (
+        "level=Bogus&include_types=maybe&deck=abc&budget=nope&tag=..%2F&bracket=%3C"
+        "&n=-5&price_max=nan&pauper=2&incl_cap=999&mute=" + ",".join(["x"] * 500)
+    )
+    resp, text = _detail(client, f"/commander/{ATRAXA}/card/{oid}?{bad}")
+    assert resp.status_code == 200
+    assert _total(text) == pytest.approx(score)
+
+
+def test_route_shows_rules_text_for_a_dfc(client, loaded_bulk):
+    resp = client.get(f"/commander/{ATRAXA}/panel/slept-on")
+    assert resp.status_code == 200
+    rec = next(
+        r for r in loaded_bulk.cards
+        if r["layout"] in card_detail.BACK_FACE_LAYOUTS and r["oracle_id"]
+        and "\n//\n" in r["oracle_text"]
+    )
+    resp, text = _detail(client, f"/commander/{ATRAXA}/card/{rec['oracle_id']}")
+    assert resp.status_code == 200
+    front_text, back_text = rec["oracle_text"].split("\n//\n", 1)
+    unescaped = html.unescape(text)
+    assert front_text.splitlines()[0] in unescaped
+    assert back_text.splitlines()[0] in unescaped
+    assert text.count('class="cd-face"') == 2
+    assert 'data-face="back"' in text and "js-cd-flip" in text
