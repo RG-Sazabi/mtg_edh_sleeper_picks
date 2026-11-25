@@ -9,7 +9,7 @@ depth 1 and are kept as themselves at every level; ``cycle-zz-*`` tags are
 denied by the ``cycle-`` prefix rule.
 """
 
-from math import sqrt
+from math import log, sqrt
 
 import pytest
 from werkzeug.datastructures import MultiDict
@@ -308,6 +308,51 @@ def test_sqrt_matches_the_harness_reference(policy, atraxa, collapse):
             checked += 1
     assert checked > 50
     assert model.score_features(()) == 0.0
+
+
+# --------------------------------------------------------------------------
+# 4: shrinkage
+# --------------------------------------------------------------------------
+
+
+def test_shrinkage_formula(policy):
+    cards = [
+        _card("a", 0.60, 0.40, "zz-x", "zz-y"),
+        _card("b", 0.50, 0.20, "zz-x", "zz-y"),
+        _card("c", 0.40, 0.30, "zz-x", "zz-y"),
+        _card("d", 0.10, 0.00, "zz-y"),
+    ]
+    kappa = 2.0
+    model = analysis.build_model(cards, config=Cfg(shrinkage_kappa=kappa))
+    incl = [0.60, 0.50, 0.40, 0.10]
+    base = [0.20, 0.30, 0.10, 0.10]
+    i_bar, b_bar = sum(incl) / 4, sum(base) / 4
+    rows = {r["feature"]: r for r in model.stats}
+    p_x = (sum(incl[:3]) + kappa * i_bar) / (3 + kappa)
+    p_b = (sum(base[:3]) + kappa * b_bar) / (3 + kappa)
+    assert rows["otag:zz-x"]["p_x"] == pytest.approx(p_x)
+    assert rows["otag:zz-x"]["p_b"] == pytest.approx(p_b)
+    assert rows["otag:zz-x"]["weight"] == pytest.approx(p_x * log(p_x / p_b))
+    assert rows["otag:zz-x"]["support"] == 3
+    # kappa = 0 is the plain model, exactly.
+    assert analysis.build_model(cards, config=Cfg(shrinkage_kappa=0.0)).stats == (
+        analysis.build_model(cards).stats
+    )
+    # A huge kappa pulls every lift to the page-wide lift log(i_bar / b_bar).
+    flat = analysis.build_model(cards, config=Cfg(shrinkage_kappa=1e9))
+    for row in flat.stats:
+        assert row["lift"] == pytest.approx(log(i_bar / b_bar), rel=1e-6)
+    with pytest.raises(ValueError):
+        analysis.build_model(cards, config=Cfg(shrinkage_kappa=-1.0))
+
+
+def test_shrinkage_uses_the_estimation_set_after_basics(policy):
+    basic = _card("Forest", 0.9, 0.0, "zz-x", type_line="Basic Land — Forest")
+    cards = [_card(f"c{i}", 0.4, 0.2, "zz-x") for i in range(3)]
+    cfg = Cfg(shrinkage_kappa=3.0, exclude_basics_from_estimation=True)
+    assert analysis.build_model(cards + [basic], config=cfg).stats == (
+        analysis.build_model(cards, config=cfg).stats
+    )
 
 
 # --------------------------------------------------------------------------

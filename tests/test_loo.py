@@ -142,6 +142,8 @@ STACK = {**DENY, "inherit_functional_parents": True,
         ("krenko-mob-boss", _spec(**DENY, inherit_functional_parents=True), "cycle"),
         ("vazi-keen-negotiator", _spec(**DENY, collapse_identical=True), "cycle"),
         ("krenko-mob-boss", _spec(length_norm="sqrt"), "card"),
+        ("krenko-mob-boss", _spec(**STACK, length_norm="sqrt", shrinkage_kappa=2.0),
+         "cycle"),
     ],
 )
 def test_incremental_equals_full_recomputation(slug, spec, holdout, loaded_bulk):
@@ -443,6 +445,28 @@ def test_cli_extra_deny_runs_a_paired_borderline_candidate(cli_store, tmp_path,
     assert eval_scoring.report_name(
         loo.parse_spec("apply_denylist=true"), "2026-11-25", ["structure"]
     ) == "2026-11-25-apply_denylist-true_extra-deny-structure.json"
+
+
+def test_report_name_shortens_paths_past_max_path(tmp_path):
+    spec = loo.parse_spec(
+        "apply_denylist=true,inherit_functional_parents=true,"
+        "exclude_basics_from_estimation=true,collapse_identical=true,"
+        "length_norm=sqrt,shrinkage_kappa=2"
+    )
+    deep = tmp_path / ("x" * 60)
+    name = eval_scoring.report_name(spec, "2026-11-25", directory=deep)
+    assert name == (
+        "2026-11-25-deny_inherit_nobasics_collapse_norm-sqrt_kappa-2.0.json"
+    )
+    long = eval_scoring.report_name(spec, "2026-11-25", directory=deep).replace(
+        "deny_inherit_nobasics_collapse_norm-sqrt_kappa-2.0",
+        spec.label().replace("=", "-").replace(",", "_"),
+    )
+    assert len(str(deep / long)) > eval_scoring.MAX_REPORT_PATH
+    short = loo.parse_spec("length_norm=sqrt")
+    assert eval_scoring.report_name(short, "2026-11-25", directory=deep) == (
+        "2026-11-25-length_norm-sqrt.json"
+    )
 
 
 def test_cli_extra_deny_usage_errors(cli_store):

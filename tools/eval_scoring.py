@@ -265,11 +265,42 @@ def compact_run(run: dict) -> dict:
     return run
 
 
-def report_name(spec: loo.EvalSpec, day: str, extra_deny=()) -> str:
-    slug = spec.label().replace("=", "-").replace(",", "_")
-    if extra_deny:
-        slug += "_extra-deny-" + "+".join(extra_deny)
-    return f"{day}-{slug}.json"
+# Short aliases for report file names that would exceed Windows' 260-character
+# path limit (MAX_PATH) with the full field names.
+_SHORT_NAMES = {
+    "apply_denylist": "deny",
+    "inherit_functional_parents": "inherit",
+    "exclude_basics_from_estimation": "nobasics",
+    "collapse_identical": "collapse",
+    "length_norm": "norm",
+    "shrinkage_kappa": "kappa",
+    "min_support": "minsup",
+    "ref_length_norm": "refnorm",
+}
+MAX_REPORT_PATH = 240
+
+
+def _short_label(label: str) -> str:
+    parts = []
+    for item in label.split(","):
+        key, _, value = item.partition("=")
+        alias = _SHORT_NAMES.get(key, key)
+        parts.append(alias if value == "true" else f"{alias}-{value}")
+    return "_".join(parts)
+
+
+def report_name(spec: loo.EvalSpec, day: str, extra_deny=(),
+                directory: Path = RESULTS_DIR) -> str:
+    """``<day>-<candidate label>.json``; when that path would be longer than
+    ``MAX_REPORT_PATH`` characters, the label uses ``_SHORT_NAMES`` aliases
+    (``deny_inherit_nobasics_collapse_norm-sqrt_kappa-2.0``). The report itself
+    always carries the full spec."""
+    label = spec.label()
+    suffix = "_extra-deny-" + "+".join(extra_deny) if extra_deny else ""
+    name = f"{day}-{label.replace('=', '-').replace(',', '_')}{suffix}.json"
+    if len(str(Path(directory) / name)) > MAX_REPORT_PATH:
+        name = f"{day}-{_short_label(label)}{suffix}.json"
+    return name
 
 
 _FLAT_ARRAY = re.compile(r"\[([^\[\]{}]*)\]")

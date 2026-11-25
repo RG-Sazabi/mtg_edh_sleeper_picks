@@ -161,24 +161,12 @@ def test_model_is_immutable(loaded_bulk):
 @pytest.mark.parametrize(
     "override",
     [
-        {"shrinkage_kappa": 2.0},
-    ],
-)
-def test_unimplemented_flags_raise(override, loaded_bulk):
-    cards, _ = _scoring_set("atraxa-praetors-voice")
-    config = analysis.ScoringConfig(**override)
-    with pytest.raises(NotImplementedError):
-        analysis.build_model(cards, config=config)
-
-
-@pytest.mark.parametrize(
-    "override",
-    [
         {"apply_denylist": True},
         {"inherit_functional_parents": True},
         {"exclude_basics_from_estimation": True},
         {"collapse_identical": True},
         {"length_norm": "sqrt"},
+        {"shrinkage_kappa": 2.0},
     ],
 )
 def test_wp2b_flags_are_implemented(override, loaded_bulk):
