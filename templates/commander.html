@@ -1,5 +1,11 @@
 {% extends "base.html" %}
 {% block title %}{{ commander.name }} — MTG EDH Sleeper Picks{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/card-detail.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/shortlist.css') }}">
+{% endblock %}
+{#- Page hooks (PRD 5.7): the route slug, the linked deck id ("" without a readable deck) and the canonical view query every panel / detail request starts from. -#}
+{% block body_attrs %} data-commander-slug="{{ request.view_args.slug }}" data-deck-id="{{ request.args.get('deck', '') if deck_cards else '' }}" data-view-query="{{ view_query }}"{% endblock %}
 {% block content %}
 {% set header_commanders = commanders if (commanders is defined and commanders) else [commander] %}
 <header class="commander-header">
@@ -10,11 +16,12 @@
   </div>
   {% endfor %}
 </header>
-<p class="copy-hint">Tip: click any card to copy its name to your clipboard.</p>
+<p class="copy-hint">Tip: click a card for details. Each card also has buttons to add it to your shortlist and to copy its name.</p>
 
+{#- Every control lives outside the swapped .panel-body elements, so a panel refresh never replaces a control mid-drag. Initial values come from the server's selection (URL, else the sleeper_prefs cookie). -#}
 <div id="controls">
   <label>Theme:
-    <select id="tag-select" data-param="tag">
+    <select id="tag-select" data-param="tag" autocomplete="off">
       <option value="">All cards</option>
       {% for t in available_tags %}
       <option value="{{ t.slug }}" {{ 'selected' if t.slug == selected_tag }}>{{ t.value }} ({{ t.count }})</option>
@@ -22,66 +29,81 @@
     </select>
   </label>
   <label>Budget:
-    <select id="budget-select" data-param="budget">
+    <select id="budget-select" data-param="budget" autocomplete="off">
       <option value="">Any</option>
       <option value="budget"    {{ 'selected' if selected_budget == 'budget' }}>Budget</option>
       <option value="expensive" {{ 'selected' if selected_budget == 'expensive' }}>Expensive</option>
     </select>
   </label>
   <label>Bracket:
-    <select id="bracket-select" data-param="bracket">
+    <select id="bracket-select" data-param="bracket" autocomplete="off">
       <option value="">Any</option>
       <option value="cedh" {{ 'selected' if selected_bracket == 'cedh' }}>cEDH</option>
     </select>
   </label>
   <label>Level:
-    <select id="level-select" data-param="level">
+    <select id="level-select" data-param="level" autocomplete="off">
       <option value="Broad"    {{ 'selected' if selected_level == 'Broad' }}>Broad</option>
       <option value="Balanced" {{ 'selected' if selected_level == 'Balanced' }}>Default</option>
       <option value="Fine"     {{ 'selected' if selected_level == 'Fine' }}>Fine</option>
     </select>
   </label>
   <label title="Re-scores using card types &amp; subtypes as features (server recompute), changing the scored feature set.">
-    <input type="checkbox" id="include-types-toggle" {{ 'checked' if include_types }}>
+    <input type="checkbox" id="include-types-toggle" autocomplete="off" {{ 'checked' if include_types }}>
     Include card types &amp; subtypes
   </label>
-  <label>Max price: $<input type="number" id="price-cap" min="0" step="0.01" placeholder="any"></label>
-  <label><input type="checkbox" id="pauper-toggle"> Pauper only (commons)</label>
+  <label>Max price: $<input type="number" id="price-cap" min="0" step="0.01" placeholder="any" autocomplete="off"
+    value="{{ '%g' | format(selection.price_max) if selection.price_max is not none else '' }}"></label>
+  <label title="Cards ever printed at common.">
+    <input type="checkbox" id="pauper-toggle" autocomplete="off" {{ 'checked' if selection.pauper }}> Pauper only (commons)</label>
   <p class="scope-note"><strong>Theme</strong>, <strong>Level</strong>, and
     <strong>Include card types &amp; subtypes</strong> re-score Slept On;
-    Budget &amp; Bracket re-scope the displayed cards only.</p>
+    Budget &amp; Bracket re-scope the displayed cards only. Cards without a known price stay visible under a price cap.</p>
 </div>
 
 {% if data_warning %}<div class="data-warning" role="alert">{{ data_warning }}</div>{% endif %}
 
 <nav class="tabs" id="tab-bar">
-  <button class="tab-btn active" data-tab="slept-on-section">Slept On</button>
-  <button class="tab-btn" data-tab="edhrec-section">EDHRec</button>
-  {% if deck_cards %}<button class="tab-btn" data-tab="deck-section">Deck</button>{% endif %}
-  <button class="tab-btn" data-tab="diagnostics-section">Diagnostics</button>
+  <button type="button" class="tab-btn active" data-tab="slept-on-section">Slept On</button>
+  <button type="button" class="tab-btn" data-tab="edhrec-section">EDHRec</button>
+  {% if deck_cards %}<button type="button" class="tab-btn" data-tab="deck-section">Deck</button>{% endif %}
+  <button type="button" class="tab-btn" data-tab="diagnostics-section">Diagnostics</button>
 </nav>
 
-<section id="slept-on-section" class="tab-panel active">
+<section id="slept-on-section" class="tab-panel active" data-panel-section="slept-on">
   <h2>Slept On</h2>
-  <p>Cards outside the EDHRec list with the highest functional overlap.</p>
+  <p>Cards that are not on the commander's EDHRec page (unplayed) or are on it but in few decks (underplayed), with the highest functional overlap.</p>
   <div id="slept-on-controls">
-    <label>Show top <input type="range" id="n-slider" min="1" max="100" value="50">
-      <span id="n-label">50</span> cards</label>
-    <label>Inclusion cap: <input type="range" id="inclusion-cap" min="0" max="100" value="10">
-      <span id="inclusion-label">10</span>%</label>
+    <label>Show top <input type="range" id="n-slider" min="1" max="100" value="{{ selection.n }}" autocomplete="off">
+      <span id="n-label">{{ selection.n }}</span> cards per type</label>
+    <label title="Cards on the EDHRec page are shown only when they are in at most this share of decks. Cards that are not on the page are always shown.">Underplayed threshold: on-page cards in up to
+      <input type="range" id="inclusion-cap" min="0" max="100" value="{{ selection.incl_cap_pct }}" autocomplete="off">
+      <span id="inclusion-label">{{ selection.incl_cap_pct }}</span>% of decks</label>
+    {% if deck_cards %}
+    <label><input type="checkbox" id="hide-in-deck-toggle" autocomplete="off" {{ 'checked' if selection.hide_in_deck }}> Hide cards already in my deck</label>
+    {% endif %}
   </div>
+  <div class="panel-status" role="status" aria-live="polite" hidden></div>
+  <div class="panel-body" data-panel="slept-on" data-pool-size="{{ slept_on.pool_size }}" data-qualifying="{{ slept_on.qualifying }}">
   {% include "_panel_slept_on.html" %}
+  </div>
 </section>
 
-<section id="edhrec-section" class="tab-panel">
+<section id="edhrec-section" class="tab-panel" data-panel-section="edhrec">
   <h2>EDHRec Recommendations</h2>
+  <div class="panel-status" role="status" aria-live="polite" hidden></div>
+  <div class="panel-body" data-panel="edhrec">
   {% include "_panel_edhrec.html" %}
+  </div>
 </section>
 
 {% if deck_cards %}
-<section id="deck-section" class="tab-panel">
+<section id="deck-section" class="tab-panel" data-panel-section="deck">
   <h2>Deck List</h2>
+  <div class="panel-status" role="status" aria-live="polite" hidden></div>
+  <div class="panel-body" data-panel="deck">
   {% include "_panel_deck.html" %}
+  </div>
 </section>
 {% endif %}
 
@@ -94,7 +116,9 @@
     is the color-identity baseline, <strong>lift = log(P(X) / P(base))</strong>
     measures over/under-representation, and <strong>weight = P(X) × lift</strong>
     is the inclusion-weighted contribution actually added to a card's score.
+    Untick a row to switch that feature off: the server re-scores and re-ranks Slept On.
   </p>
+  <div class="table-scroll">
   <table class="diag-table">
     <thead>
       <tr>
@@ -104,10 +128,15 @@
     </thead>
     <tbody>
       {% for s in feature_stats %}
-      <tr class="weight-{{ 'pos' if s.weight > 0 else 'neg' }}" data-feature="{{ s.feature }}">
-        <td><input type="checkbox" class="feature-toggle" checked data-feature="{{ s.feature }}"></td>
+      {%- set off = (s.feature in selection.mute) or (s.denied and s.feature not in selection.allow) %}
+      <tr class="weight-{{ 'pos' if s.weight > 0 else 'neg' }}{{ ' muted' if off }}{{ ' denied' if s.denied }}" data-feature="{{ s.feature }}">
+        <td><input type="checkbox" class="feature-toggle" autocomplete="off" {{ '' if off else 'checked' }} data-feature="{{ s.feature }}" data-denied="{{ 1 if s.denied else 0 }}" aria-label="Use {{ s.name }}"></td>
         <td><span class="kind kind-{{ s.kind }}">{{ s.kind }}</span></td>
-        <td>{{ s.name }}</td>
+        <td>{{ s.name }}
+          {%- if s.denied %} <span class="deny-badge" title="Off by default: {{ s.deny_reason }}">{{ s.deny_category or 'non-functional' }}</span>
+          {%- if s.deny_reason %}<span class="deny-reason">{{ s.deny_reason }}</span>{% endif %}{% endif %}
+          {%- if s.members and s.members | length > 1 %}<span class="members">Same cards as: {{ s.members | reject("equalto", s.feature) | join(", ") }}</span>{% endif %}
+        </td>
         <td>{{ s.support }}</td>
         <td>{{ (s.p_x * 100) | round(1) }}%</td>
         <td>{{ (s.p_b * 100) | round(1) }}%</td>
@@ -117,12 +146,13 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 </section>
 
 <div id="copy-toast" role="status" aria-live="polite"></div>
-
-{% if feature_weights is defined %}<script id="feature-weights" type="application/json">{{ feature_weights | tojson }}</script>{% endif %}
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/filters.js') }}"></script>
+<script src="{{ url_for('static', filename='js/card-detail.js') }}"></script>
+<script src="{{ url_for('static', filename='js/shortlist.js') }}"></script>
 {% endblock %}

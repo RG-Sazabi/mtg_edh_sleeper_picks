@@ -1,0 +1,28 @@
+{#
+  The numbers a card tile (and, from WP-5, the card detail view) shows. Callers
+  import these macros and never format the numbers themselves, so the wording can
+  change here without touching _card.html or the detail template.
+
+  Contract (fixed by WP-3; bodies owned by WP-4):
+    fit_line(card)                    -- the card's score line
+    inclusion_line(card, sample=none) -- EDHRec inclusion; `sample` is the page's
+                                         sample context (WP-4), unused for now
+    price_line(card)                  -- price; "Price unknown" when none
+  Each renders exactly one <span> inside .card-info.
+#}
+
+{% macro fit_line(card) -%}
+<span class="stat stat-fit">Score: {{ card.buzzword_score | round(3) }}</span>
+{%- endmacro %}
+
+{% macro inclusion_line(card, sample=none) -%}
+<span class="stat stat-inclusion">Inclusion: {{ (card.edhrec_inclusion * 100) | round(1) }}%</span>
+{%- endmacro %}
+
+{% macro price_line(card) -%}
+{% if card.price_usd is none -%}
+<span class="stat stat-price price-unknown">Price unknown</span>
+{%- else -%}
+<span class="stat stat-price">Price: ${{ "%.2f" | format(card.price_usd) }}</span>
+{%- endif %}
+{%- endmacro %}

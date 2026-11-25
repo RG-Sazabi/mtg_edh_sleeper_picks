@@ -190,16 +190,40 @@ def capture_context(url, monkeypatch):
     return captured
 
 
+# Context keys and the card field WP-3 deleted with the legacy client filters.
+LEGACY_KEYS = ("overall_pool", "top_overall_n", "type_sections", "feature_weights")
+
+
+def _strip_features(value):
+    if isinstance(value, dict):
+        return {k: _strip_features(v) for k, v in value.items() if k != "features"}
+    if isinstance(value, list):
+        return [_strip_features(v) for v in value]
+    return value
+
+
 @pytest.mark.parametrize("name", sorted(PARITY_CASES))
 def test_page_context_matches_pre_wp1_route(name, loaded_bulk, fake_http, monkeypatch):
     with gzip.open(SNAPSHOTS / f"route_context_{name}.json.gz", "rt") as fh:
         old = json.load(fh)
     new = _jsonable(capture_context(PARITY_CASES[name], monkeypatch))
-    _assert_superset(new, old)
-    # The additive fields are on every rendered card.
-    cards = new["overall_pool"] + new["edhrec_cards"] + new["deck_cards"]
-    cards += [c for sec in new["type_sections"] for c in sec["cards"]]
+    legacy = {k: old.pop(k) for k in LEGACY_KEYS}
+    _assert_superset(new, _strip_features(old))
+    for key in LEGACY_KEYS:
+        assert key not in new
+    # The server-selected Top 10 is the pre-WP-1 score order filtered by the
+    # default selection (inclusion cap 10%, cards in the linked deck hidden).
+    expected = [
+        c["name"]
+        for c in legacy["overall_pool"]
+        if c["edhrec_inclusion"] <= 0.10 and not c.get("in_deck")
+    ][:10]
+    assert [c["name"] for c in new["slept_on"]["top"]] == expected
+    # The additive fields are on every rendered card; `features` is gone.
+    cards = new["slept_on"]["top"] + new["edhrec_cards"] + new["deck_cards"]
+    cards += [c for sec in new["slept_on"]["sections"] for c in sec["cards"]]
     cards += [c for sec in new["featured"] for c in sec["cards"]]
+    assert all("features" not in c for c in cards)
     for card in cards:
         assert NEW_CARD_FIELDS <= set(card), card["name"]
 
@@ -219,8 +243,8 @@ def test_page_context_gains_selection_keys(loaded_bulk, fake_http, monkeypatch):
         for card in sec["cards"]:
             assert card["ever_common"]
             assert card["price_usd"] is None or card["price_usd"] <= 2
-    # Legacy pools are untouched by selection params.
-    assert len(ctx["overall_pool"]) == 100
+    for key in LEGACY_KEYS:
+        assert key not in ctx
 
 
 # --------------------------------------------------------------------------
@@ -345,9 +369,9 @@ def test_fit_maths():
 
 
 def test_same_card_same_fit_on_every_tab(loaded_bulk, fake_http):
-    r = _resolve()
-    overall, sections = r.legacy_pools()
-    pool_cards = overall + [c for sec in sections for c in sec["cards"]]
+    r = _resolve("incl_cap=100&n=100")
+    so = r.slept_on()
+    pool_cards = so["top"] + [c for sec in so["sections"] for c in sec["cards"]]
     by_name = {c["name"]: c for c in pool_cards}
     shared = [c for c in r.edhrec_cards if c["name"] in by_name]
     assert shared, "fixture should surface low-inclusion EDHRec cards in Slept On"
@@ -390,12 +414,13 @@ def test_card_flags(loaded_bulk, fake_http):
         assert card["edhrec_has_data"] is True
 
 
-def test_legacy_flag_off_drops_legacy_keys_and_page_still_renders(
+def test_page_has_no_legacy_keys_and_renders_the_server_selection(
     loaded_bulk, fake_http, monkeypatch
 ):
-    monkeypatch.setattr(pipeline, "LEGACY_CLIENT_FILTERS", False)
+    assert not hasattr(pipeline, "LEGACY_CLIENT_FILTERS")
+    assert not hasattr(pipeline.Resolved, "legacy_pools")
     ctx = capture_context("/commander/atraxa-praetors-voice?n=7", monkeypatch)
-    for key in ("overall_pool", "top_overall_n", "type_sections", "feature_weights"):
+    for key in LEGACY_KEYS:
         assert key not in ctx
     with app_module.app.test_client() as c:
         page = c.get("/commander/atraxa-praetors-voice?n=7").get_data(as_text=True)

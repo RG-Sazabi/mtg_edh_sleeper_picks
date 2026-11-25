@@ -84,14 +84,21 @@ def partners():
     return jsonify(bulk.partner_eligibility(name))
 
 
+def _prefs() -> dict:
+    # Remembered filters (sleeper_prefs cookie, written by filters.js): the
+    # defaults for any selection param the URL leaves out.
+    return pipeline.parse_prefs_cookie(request.cookies.get(pipeline.PREFS_COOKIE))
+
+
 @app.route("/commander/<slug>")
 def commander(slug):
     # Scope params (theme/budget/bracket/level/include_types/deck) are validated
     # into ViewParams, with a warning per dropped value; selection params (N,
-    # price, pauper, inclusion cap, hide-in-deck, mutes) are clamped. The whole
+    # price, pauper, inclusion cap, hide-in-deck, mutes) are clamped, falling back
+    # to the sleeper_prefs cookie for filters the URL omits. The whole
     # view is built by services/pipeline.py; ?refresh=1 refetches EDHRec + deck.
     view, warnings = pipeline.parse_view_params(slug, request.args)
-    sel = pipeline.parse_selection_params(request.args)
+    sel = pipeline.parse_selection_params(request.args, _prefs())
     refresh = request.args.get("refresh", "") == "1"
     started = time.perf_counter()
     result = pipeline.build_commander_view(
@@ -119,7 +126,7 @@ def commander_panel(slug, panel):
     # route's status codes.
     started = time.perf_counter()
     view, _ = pipeline.parse_view_params(slug, request.args)
-    sel = pipeline.parse_selection_params(request.args)
+    sel = pipeline.parse_selection_params(request.args, _prefs())
     result = pipeline.build_panel(view, sel, panel)
     ms = round((time.perf_counter() - started) * 1000)
     if isinstance(result, pipeline.ViewError):
