@@ -149,7 +149,6 @@ def _validate(config: ScoringConfig) -> None:
 # WP-2b flags whose evaluation step has not landed yet: implemented below but
 # refused until their gate report is in (removed one step at a time).
 _PENDING_STEPS: tuple[str, ...] = (
-    "inherit_functional_parents",
     "collapse_identical",
     "length_norm",
     "shrinkage_kappa",
@@ -231,7 +230,8 @@ def raw_features(
     as ``tapland`` or ``counterspell``. No other ScoringConfig option changes raw
     features, so feature generation stays independent of every mute state.
     """
-    _check_pending(config)
+    if config.inherit_functional_parents:  # the only raw-feature flag
+        _check_pending(ScoringConfig(inherit_functional_parents=True))
     feats: set[str] = set()
     if include_types:
         feats |= _type_and_sub_features(card.get("type_line", "") or "")

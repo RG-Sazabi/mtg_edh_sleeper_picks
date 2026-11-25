@@ -161,7 +161,6 @@ def test_model_is_immutable(loaded_bulk):
 @pytest.mark.parametrize(
     "override",
     [
-        {"inherit_functional_parents": True},
         {"collapse_identical": True},
         {"length_norm": "sqrt"},
         {"shrinkage_kappa": 2.0},
@@ -178,6 +177,7 @@ def test_unimplemented_flags_raise(override, loaded_bulk):
     "override",
     [
         {"apply_denylist": True},
+        {"inherit_functional_parents": True},
         {"exclude_basics_from_estimation": True},
     ],
 )
@@ -193,14 +193,16 @@ def test_wp2b_flags_are_implemented(override, loaded_bulk):
 
 def test_raw_features_ignore_non_feature_flags(loaded_bulk):
     cards, _ = _scoring_set("atraxa-praetors-voice")
-    config = analysis.ScoringConfig(collapse_identical=False, apply_denylist=True)
+    config = analysis.ScoringConfig(collapse_identical=True, length_norm="sqrt")
     assert analysis.raw_features(cards[0], config=config) == analysis.raw_features(
         cards[0]
     )
-    with pytest.raises(NotImplementedError):
-        analysis.raw_features(
-            cards[0], config=analysis.ScoringConfig(inherit_functional_parents=True)
-        )
+    # inherit_functional_parents is the one flag that changes raw features
+    # (WP-0 pinned it as NotImplementedError; WP-2b implements it).
+    inherit = analysis.ScoringConfig(inherit_functional_parents=True)
+    assert set(analysis.raw_features(cards[0])) <= set(
+        analysis.raw_features(cards[0], config=inherit)
+    )
 
 
 def test_unknown_length_norm_is_rejected(loaded_bulk):

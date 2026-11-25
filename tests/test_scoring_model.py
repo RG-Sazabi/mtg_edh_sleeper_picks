@@ -148,10 +148,43 @@ def test_atraxa_eponymous_is_carried_only_by_basics(policy, atraxa):
 
 
 # --------------------------------------------------------------------------
+# 1b: inherit functional parents
+# --------------------------------------------------------------------------
+
+INHERIT = Cfg(inherit_functional_parents=True)
+
+
+@pytest.mark.parametrize("level", ["Broad", "Balanced", "Fine"])
+def test_cycle_fetchland_inherits_fetchland_at_every_level(policy, level):
+    card = {"otags": ["cycle-ons-fetchland"]}
+    plain = analysis.raw_features(card, level=level)
+    inherited = analysis.raw_features(card, level=level, config=INHERIT)
+    # At Broad (depth 2) plain capping already reaches fetchland through the
+    # rollup; at Balanced / Fine the denied cycle-fetchland was the only route.
+    assert ("otag:fetchland" in plain) == (level == "Broad")
+    assert "otag:fetchland" in inherited
+    assert set(plain) <= set(inherited)  # the denied feature itself is kept
+
+
+@pytest.mark.parametrize("level", ["Broad", "Balanced", "Fine"])
+def test_set_mechanic_counterspell_inherits_counterspell(policy, level):
+    card = {"otags": ["counterspell-with-set-mechanic"]}
+    assert "otag:counterspell" not in analysis.raw_features(card, level=level)
+    assert "otag:counterspell" in analysis.raw_features(card, level=level,
+                                                        config=INHERIT)
+
+
+def test_inheritance_leaves_functional_tags_alone(policy):
+    card = {"otags": ["ramp", "tapland"], "type_line": "Land"}
+    assert analysis.raw_features(card, config=INHERIT) == analysis.raw_features(card)
+
+
+# --------------------------------------------------------------------------
 # Through the pipeline (DEFAULT_CONFIG patched; the shipped default is untouched)
 # --------------------------------------------------------------------------
 
-FULL = Cfg(apply_denylist=True, exclude_basics_from_estimation=True)
+FULL = Cfg(apply_denylist=True, inherit_functional_parents=True,
+           exclude_basics_from_estimation=True)
 
 
 def _resolve(query=""):
