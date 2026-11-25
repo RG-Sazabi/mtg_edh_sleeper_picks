@@ -287,19 +287,229 @@
     });
   }
 
-  // Hook for the tray (task 2) to re-render alongside the tiles.
-  const renderers = [];
   function renderAll() {
     applyPressed(document);
-    renderers.forEach(fn => fn());
+    renderTray();
   }
 
+  // ── Tray ──
+  // Fixed bottom-right, built here (no template change). Collapsed: one button
+  // with count and total. Expanded: the list, export and clear. The page gets
+  // bottom padding (shortlist.css) so the last row can scroll clear of it.
+  const UNDO_MS = 10000;
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function plural(n) { return `${n} card${n === 1 ? '' : 's'}`; }
+  function money(cents) { return '$' + (cents / 100).toFixed(2); }
+
+  // Summed in cents. "$12.40", "$12.40 + 2 unpriced", "2 unpriced", "".
+  function totalText(source) {
+    let cents = 0;
+    let priced = 0;
+    let unpriced = 0;
+    source.forEach(it => {
+      if (it.price_usd === null) { unpriced++; return; }
+      priced++;
+      cents += Math.round(it.price_usd * 100);
+    });
+    if (!unpriced) return priced ? money(cents) : '';
+    return priced ? `${money(cents)} + ${unpriced} unpriced` : `${unpriced} unpriced`;
+  }
+
+  const deckId = body.dataset.deckId || '';
+  const commanderNames = Array.from(document.querySelectorAll('.commander-header h1'))
+    .map(h => h.textContent.trim()).filter(Boolean).join(' + ');
+
+  const tray = el('aside', 'sl-tray is-empty');
+  tray.id = 'shortlist-tray';
+  tray.setAttribute('aria-label', 'Shortlist');
+
+  const panel = el('div', 'sl-panel');
+  panel.id = 'shortlist-panel';
+  panel.hidden = true;
+
+  const head = el('div', 'sl-head');
+  const heading = el('h2', 'sl-heading', 'Shortlist');
+  const scope = el('span', 'sl-scope',
+    (commanderNames || commanderKey) + (deckId ? ` · deck ${deckId}` : ''));
+  const closeBtn = el('button', 'sl-close', '×');
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('aria-label', 'Collapse shortlist');
+  closeBtn.title = 'Collapse';
+  head.append(heading, closeBtn, scope);
+
+  const emptyNote = el('p', 'sl-empty',
+    'Collect picks here with "+ List" on any card, then copy them as a decklist for Archidekt or Moxfield.');
+  const listEl = el('ol', 'sl-list');
+
+  const undoBar = el('div', 'sl-undo');
+  undoBar.hidden = true;
+  const undoText = el('span', 'sl-undo-text');
+  const undoBtn = el('button', 'sl-btn sl-undo-btn', 'Undo');
+  undoBtn.type = 'button';
+  undoBar.append(undoText, undoBtn);
+
+  const actions = el('div', 'sl-actions');
+  const copyBtn = el('button', 'sl-btn sl-copy', 'Copy as decklist');
+  copyBtn.type = 'button';
+  const clearBtn = el('button', 'sl-btn sl-clear', 'Clear list');
+  clearBtn.type = 'button';
+  actions.append(copyBtn, clearBtn);
+
+  panel.append(head, emptyNote, listEl, undoBar, actions);
+
+  const toggleBtn = el('button', 'sl-toggle');
+  toggleBtn.type = 'button';
+  toggleBtn.setAttribute('aria-expanded', 'false');
+  toggleBtn.setAttribute('aria-controls', panel.id);
+  const tTitle = el('span', 'sl-title', 'Shortlist');
+  const tCount = el('span', 'sl-count', '0');
+  const tTotal = el('span', 'sl-total', 'empty');
+  const tChev = el('span', 'sl-chev', '▴');
+  tChev.setAttribute('aria-hidden', 'true');
+  toggleBtn.append(tTitle, tCount, tTotal, tChev);
+
+  // Screen-reader announcements (adds, removes, clear); visually hidden.
+  const live = el('div', 'sl-sr');
+  live.setAttribute('role', 'status');
+  live.setAttribute('aria-live', 'polite');
+
+  tray.append(panel, toggleBtn, live);
+  body.appendChild(tray);
+  body.classList.add('has-shortlist-tray');
+
+  function setExpanded(open, focusTarget) {
+    panel.hidden = !open;
+    tray.classList.toggle('is-open', open);
+    toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    tChev.textContent = open ? '▾' : '▴';
+    if (focusTarget) focusTarget.focus();
+  }
+
+  // A tile for this card with a detail action, preferring the visible tab.
+  function tileFor(id) {
+    const tiles = Array.from(document.querySelectorAll('.card-item'))
+      .filter(c => idOf(c) === id && c.querySelector('.js-detail'));
+    return tiles.find(c => c.closest('.tab-panel.active')) || tiles[0] || null;
+  }
+
+  function renderTray() {
+    const n = list.length;
+    const total = totalText(list);
+    tCount.textContent = String(n);
+    tTotal.textContent = n ? total : 'empty';
+    toggleBtn.title = n ? `${plural(n)} on your shortlist` : 'Your shortlist is empty';
+    toggleBtn.setAttribute('aria-label', n ? `Shortlist: ${plural(n)}, ${total}` : 'Shortlist: empty');
+    tray.classList.toggle('is-empty', !n);
+    emptyNote.hidden = n > 0;
+    copyBtn.disabled = !n;
+    clearBtn.disabled = !n;
+    heading.textContent = n ? `Shortlist: ${plural(n)}, ${total}` : 'Shortlist';
+
+    listEl.textContent = '';
+    list.forEach(it => {
+      const id = idOf(it);
+      const li = el('li', 'sl-item');
+      li.dataset.id = id;
+      const name = el(it.scryfall_uri ? 'a' : 'span', 'sl-name', it.name);
+      if (it.scryfall_uri) {
+        name.href = it.scryfall_uri;
+        name.target = '_blank';
+        name.rel = 'noopener';
+        name.title = 'Show details (Scryfall when the card is not on this page)';
+      }
+      const unknown = it.price_usd === null;
+      const price = el('span', 'sl-price' + (unknown ? ' unknown' : ''),
+        unknown ? 'Price unknown' : money(Math.round(it.price_usd * 100)));
+      const rm = el('button', 'sl-remove', '×');
+      rm.type = 'button';
+      rm.dataset.id = id;
+      rm.setAttribute('aria-label', `Remove ${it.name} from shortlist`);
+      rm.title = 'Remove';
+      li.append(name, price, rm);
+      listEl.appendChild(li);
+    });
+  }
+
+  toggleBtn.addEventListener('click', () => setExpanded(panel.hidden));
+  closeBtn.addEventListener('click', () => setExpanded(false, toggleBtn));
+  tray.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !panel.hidden) {
+      e.stopPropagation();
+      setExpanded(false, toggleBtn);
+    }
+  });
+
+  listEl.addEventListener('click', e => {
+    const rm = e.target.closest('.sl-remove');
+    if (rm) {
+      const li = rm.closest('.sl-item');
+      const neighbour = li.nextElementSibling || li.previousElementSibling;
+      const nextId = neighbour && neighbour.dataset.id;
+      const gone = list.find(it => idOf(it) === rm.dataset.id);
+      remove(rm.dataset.id);
+      if (gone) live.textContent = `Removed ${gone.name} from the shortlist`;
+      // Keep keyboard focus in the tray after the row disappears.
+      const next = nextId && listEl.querySelector(`.sl-remove[data-id="${CSS.escape(nextId)}"]`);
+      (next || closeBtn).focus();
+      return;
+    }
+    const link = e.target.closest('a.sl-name');
+    if (!link) return;
+    const tile = tileFor(link.closest('.sl-item').dataset.id);
+    if (tile) {
+      // Open the in-app detail view through the tile's own control.
+      e.preventDefault();
+      tile.querySelector('.js-detail').click();
+    }
+  });
+
+  copyBtn.addEventListener('click', () => {
+    const current = parse(readRaw());
+    if (!current.length) return;
+    if (window.SleeperUI) window.SleeperUI.copyText(toDecklist(current));
+    say(`Copied ${plural(current.length)} as a decklist`);
+  });
+
+  let undoTimer = null;
+  function hideUndo() {
+    clearTimeout(undoTimer);
+    undoBar.hidden = true;
+  }
+  clearBtn.addEventListener('click', () => {
+    const removed = clear();
+    if (!removed.length) return;
+    undoText.textContent = `Cleared ${plural(removed.length)}.`;
+    undoBar.hidden = false;
+    live.textContent = `Cleared ${plural(removed.length)}. Undo is available for 10 seconds.`;
+    undoBtn.focus();
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(hideUndo, UNDO_MS);
+  });
+  undoBtn.addEventListener('click', () => {
+    hideUndo();
+    if (undoClear()) say(`Shortlist restored: ${plural(list.length)}`);
+    copyBtn.focus();
+  });
+  document.addEventListener(CHANGED_EVENT, e => {
+    const reason = e.detail && e.detail.reason;
+    if (reason === 'add' || reason === 'sync') hideUndo();
+  });
+
+  // ── Tile toggle ──
   document.addEventListener('click', e => {
     const btn = e.target.closest('.js-shortlist-toggle');
     if (!btn) return;
     const card = btn.closest('.card-item');
     if (!card) return;
-    toggle(card);
+    const on = toggle(card);
+    live.textContent = `${on ? 'Added' : 'Removed'} ${card.dataset.name} ${on ? 'to' : 'from'} the shortlist: ${plural(list.length)}`;
   });
 
   document.addEventListener(PANEL_EVENT, e => {
@@ -323,5 +533,5 @@
     get persistent() { return storage !== null; },
   };
 
-  applyPressed(document);
+  renderAll();
 })();
