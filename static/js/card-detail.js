@@ -21,7 +21,9 @@
  *     card's detail in place.
  *   - "Copy name" and "Add to shortlist" trigger the tile's own `.js-copy-name`
  *     and `.js-shortlist-toggle` buttons, so their behaviour lives in one place
- *     (filters.js / shortlist.js).
+ *     (filters.js / shortlist.js); a card with no tile on the page is listed
+ *     through window.SleeperShortlist. The button mirrors the shortlist on
+ *     every `sleeper:shortlist-changed`.
  */
 (function () {
   'use strict';
@@ -275,17 +277,37 @@
     btn._cdTimer = setTimeout(() => { btn.textContent = original; }, 1200);
   }
 
+  // The card on screen as a shortlist item (from the fragment's data-*), so a
+  // card that has no tile on the page (a "Plays like" card) can be listed too.
+  function shortlistCard() {
+    const frag = content && content.querySelector('.cd-fragment[data-oracle-id]');
+    if (!frag) return null;
+    const d = frag.dataset;
+    return {
+      oracle_id: d.oracleId, name: d.name, price_usd: d.price,
+      scryfall_uri: d.scryfallUri, fit_pct: d.fit,
+    };
+  }
+
   function syncActions() {
-    const tile = current && liveTile(null, current.id);
+    if (!content) return;
     const shortlist = content.querySelector('.js-cd-shortlist');
     if (!shortlist) return;
-    const tileBtn = tile && tile.querySelector('.js-shortlist-toggle');
-    if (!tileBtn) {
-      shortlist.disabled = true;
-      shortlist.title = 'This card is not shown in a list on this page';
-      return;
+    const api = window.SleeperShortlist;
+    const card = shortlistCard();
+    let pressed;
+    if (api && card) {
+      pressed = api.has(api.idOf(card));
+    } else {
+      const tile = current && liveTile(null, current.id);
+      const tileBtn = tile && tile.querySelector('.js-shortlist-toggle');
+      if (!tileBtn) {
+        shortlist.disabled = true;
+        shortlist.title = 'This card is not shown in a list on this page';
+        return;
+      }
+      pressed = tileBtn.getAttribute('aria-pressed') === 'true';
     }
-    const pressed = tileBtn.getAttribute('aria-pressed') === 'true';
     shortlist.disabled = false;
     shortlist.removeAttribute('title');
     shortlist.setAttribute('aria-pressed', pressed ? 'true' : 'false');
@@ -303,7 +325,15 @@
       return;
     }
     if (t.closest('.js-cd-shortlist')) {
-      if (clickTileButton('.js-shortlist-toggle')) setTimeout(syncActions, 0);
+      // The tile's own button when the card has one (same announcement as a
+      // tile click), else the shortlist API directly; the shortlist's change
+      // event re-syncs this button either way.
+      if (!clickTileButton('.js-shortlist-toggle')) {
+        const api = window.SleeperShortlist;
+        const card = shortlistCard();
+        if (api && card) api.toggle(card);
+      }
+      setTimeout(syncActions, 0);
       return;
     }
     if (t.closest('.js-cd-flip')) {
@@ -352,5 +382,10 @@
     }
     updateNav();
     syncActions();
+  });
+
+  // The shortlist changed (tile, tray, another browser tab): mirror it.
+  document.addEventListener('sleeper:shortlist-changed', () => {
+    if (isOpen()) syncActions();
   });
 })();

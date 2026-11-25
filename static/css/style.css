@@ -485,6 +485,7 @@ nav.tabs {
 .score-tooltip .tip-line { display: block; color: #cdd9f5; }
 .score-tooltip .tip-line + .tip-line { margin-top: 0.15rem; }
 .score-tooltip strong { display: block; margin-bottom: 0.2rem; color: #aac4e8; }
+.score-tooltip .tip-note { display: block; margin-bottom: 0.25rem; font-size: 0.72rem; color: #8fa6cc; }
 .score-tooltip .tip-row { display: flex; align-items: center; gap: 0.3rem; }
 .score-tooltip .tip-val {
   margin-left: auto;
@@ -587,6 +588,7 @@ nav.tabs {
 }
 .deny-reason,
 .members { display: block; font-size: 0.72rem; color: #8a8fa3; }
+.members .member-off { font-style: italic; }
 
 /* ── Narrow windows (the page is often tiled beside a deckbuilder) ── */
 @media (max-width: 760px) {

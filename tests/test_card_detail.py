@@ -28,13 +28,15 @@ DECK = "deck=1727139"
 # --------------------------------------------------------------------------
 
 
-def make_model(weights: dict, default_inactive=frozenset()):
+def make_model(weights: dict, default_inactive=frozenset(),
+               config=analysis.ScoringConfig()):
+    """A hand-built model; plain sum scoring unless ``config`` says otherwise."""
     stats = [
         {"feature": f, "weight": w}
         for f, w in sorted(weights.items(), key=lambda fw: -fw[1])
     ]
     return analysis.FeatureModel(
-        analysis.DEFAULT_CONFIG,
+        config,
         analysis.DEFAULT_LEVEL,
         True,
         stats,
@@ -168,6 +170,68 @@ def test_breakdown_lists_every_weighted_feature_with_state():
     assert bd["total"] == pytest.approx(sum(r["weight"] for r in actives))
     assert not bd["normalised"]
     assert (bd["active_count"], bd["inactive_count"]) == (3, 2)
+
+
+def test_breakdown_under_collapse_sqrt_and_denylist(loaded_bulk):
+    """Final scoring config: a collapsed group is one row (its other members
+    named, never listed as off), a denied tag shows its own category, and the
+    derivation of the total is stated (the rows do not sum to it)."""
+    from services import tag_policy
+
+    slug, rule = sorted(tag_policy.denied_tags().items())[0]
+    denied = f"otag:{slug}"
+    config = analysis.ScoringConfig(
+        apply_denylist=True, collapse_identical=True, length_norm="sqrt"
+    )
+    stats = [
+        {"feature": "sub:A", "weight": 0.5, "members": ["sub:A", "sub:A2"]},
+        {"feature": denied, "weight": 0.4, "members": [denied]},
+        {"feature": "sub:B", "weight": 0.3, "members": ["sub:B"]},
+    ]
+    model = analysis.FeatureModel(
+        config, analysis.DEFAULT_LEVEL, True, stats,
+        default_inactive=frozenset({denied}),
+    )
+    feats = ("sub:A", "sub:A2", "sub:B", denied)
+    bd = card_detail.breakdown(feats, model, model.default_inactive)
+    rows = {r["feature"]: r for r in bd["rows"]}
+    assert list(rows) == ["sub:A", "sub:B", denied]  # no row for sub:A2
+    assert rows["sub:A"]["also"] == ["A2"] and rows["sub:B"]["also"] == []
+    assert rows[denied]["state"] == card_detail.STATE_DEFAULT_OFF
+    assert rows[denied]["deny_category"] == rule.category
+    assert rows[denied]["deny_reason"] == rule.reason
+    assert bd["total"] == pytest.approx(0.8 / 2 ** 0.5)
+    assert bd["active_sum"] == pytest.approx(0.8)
+    assert bd["normalised"] and bd["norm"] == "sqrt"
+    assert (bd["active_count"], bd["inactive_count"]) == (2, 1)
+    # Muting one member leaves the group counted through the other: that
+    # member is not reported as switched off (re-enabling it adds nothing).
+    muted = card_detail.breakdown(
+        feats, model, model.default_inactive | {"sub:A"}, mute=frozenset({"sub:A"})
+    )
+    names = [r["feature"] for r in muted["rows"]]
+    assert "sub:A" not in names and "sub:A2" in names
+    assert muted["total"] == pytest.approx(bd["total"])
+
+
+def test_detail_fragment_states_how_a_normalised_total_is_derived():
+    bd = {"total": 0.566, "active_sum": 0.8, "normalised": True, "norm": "sqrt",
+          "active_count": 2, "inactive_count": 0, "rows": []}
+    with app_module.app.test_request_context():
+        tpl = app_module.app.jinja_env.get_template("_card_detail.html")
+        text = tpl.render(
+            error="", ms=1, breakdown=bd, card={
+                "name": "X", "oracle_id": "x", "buzzword_score": 0.566,
+                "fit_pct": 99.5, "fit_rank": 3, "price_usd": None,
+                "rarity": "common", "edhrec_inclusion": 0.0,
+            },
+            images={"front": ""}, faces=[],
+            links={"scryfall": "", "edhrec_commander": "x"},
+            pool_size=100, plays_like=[], unweighted=[], sample=None,
+        )
+    assert "÷ √2" in text and "do not add up" in text
+    assert "Not on EDHRec page" in text and "0.0%" not in text
+    assert "Score:" not in text
 
 
 def test_breakdown_of_a_card_without_weighted_features():

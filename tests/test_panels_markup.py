@@ -261,7 +261,14 @@ def test_tile_variants_keep_todays_lines():
     assert "In EDHRec list" in slept and "Tags: ramp" in slept
     assert "Synergy" not in slept
     edh = _render_tile(BASE_CARD)
-    assert "Synergy: 0.0%" in edh and "In EDHRec list" not in edh
+    # No EDHRec data (a Deck-tab card off the page): no synergy line at all.
+    assert "Synergy" not in edh and "In EDHRec list" not in edh
+    with_data = _render_tile(
+        {**BASE_CARD, "edhrec_has_data": True, "edhrec_inclusion": 0.3,
+         "edhrec_synergy": 0.125}
+    )
+    assert "Synergy: 12.5%" in with_data
+    assert "Synergy" not in _render_tile({**BASE_CARD, "edhrec_has_data": False})
     for text in (slept, edh):
         # WP-4 wording: Fit on the tile, raw score only in the hover text.
         assert "Fit" in text and "Not on EDHRec page" in text
@@ -331,9 +338,48 @@ def test_diagnostics_rows_follow_mute_allow_denied_and_members(client, monkeypat
     cls, row = _row(text, holder["allowed"])
     assert "denied" in cls and "muted" not in cls and " checked" in toggle(row)
     _, row = _row(text, holder["collapsed"])
-    assert "Same cards as: otag:twin-a, otag:twin-b" in row
-    plain = _row(text, holder["collapsed"])
-    assert " checked" in toggle(plain[1])
+    assert "Same cards as: twin-a, twin-b" in row
+    # The checkbox carries every member: mutes act per member on the server.
+    assert (
+        f'data-members="{holder["collapsed"]},otag:twin-a,otag:twin-b"' in toggle(row)
+    )
+    assert " checked" in toggle(row)
+    # Denied rows carry their own ids as the denied members.
+    assert f'data-denied-members="{holder["denied"]}"' in toggle(
+        _row(text, holder["denied"])[1]
+    )
+
+
+def test_collapsed_row_is_off_only_when_every_member_is_off(client, monkeypatch):
+    holder = {}
+
+    def edit(stats):
+        row = stats[0]
+        holder["rep"] = row["feature"]
+        row["members"] = [row["feature"], "otag:twin-denied"]
+        row["denied_members"] = ["otag:twin-denied"]
+
+    _page_with_stats(client, monkeypatch, f"/commander/{ATRAXA}", edit)
+
+    def toggle(text):
+        row = _row(text, holder["rep"])[1]
+        return re.search(r'<input[^>]*class="feature-toggle"[^>]*>', row).group(0)
+
+    # Muting only the active member leaves nothing active: the row is off.
+    text = _page_with_stats(
+        client, monkeypatch, f"/commander/{ATRAXA}?mute={holder['rep']}", edit
+    )
+    assert " checked" not in toggle(text)
+    # ...unless the denied twin is allowed: then the group still counts.
+    text = _page_with_stats(
+        client,
+        monkeypatch,
+        f"/commander/{ATRAXA}?mute={holder['rep']}&allow=otag:twin-denied",
+        edit,
+    )
+    assert " checked" in toggle(text)
+    assert 'data-denied-members="otag:twin-denied"' in toggle(text)
+    assert 'class="member-off"' in _row(text, holder["rep"])[1]
 
 
 # --------------------------------------------------------------------------

@@ -13,6 +13,8 @@
     data-fit-rank    rank in the colour-identity pool, from 1 (tooltip; WP-4)
     data-score       raw score (tooltip / detail only)
     data-in-deck     "1" when the card is in the linked deck, else "0"
+    data-norm        "sqrt" when the raw score is the sum of the active feature
+                     weights divided by the square root of their count, else "none"
     data-contrib     JSON [[feature, weight], ...]: top contributors after mutes
     data-scryfall-uri  Scryfall card page ("" when unknown)
   Controls (real buttons, keyboard-usable; filters.js and the stubs bind by
@@ -31,6 +33,7 @@
      data-score="{{ card.buzzword_score }}"
      data-in-deck="{{ 1 if card.in_deck else 0 }}"
      data-scryfall-uri="{{ card.scryfall_uri or '' }}"
+     data-norm="{{ card.score_norm | default('none', true) }}"
      data-contrib='{{ card.contrib | tojson }}'>
   <img src="{{ card.image_uri }}" alt="{{ card.name }}" loading="lazy">
   <div class="card-actions">
@@ -43,7 +46,9 @@
     {% if card.in_deck %}<span class="deck-badge" title="This card is in your linked Archidekt deck.">In deck</span>{% endif %}
     {% if variant == "slept" and card.in_edhrec %}<span class="edhrec-badge" title="This card is on the commander's EDHRec page but in few decks: shown because its inclusion is under the underplayed threshold.">In EDHRec list</span>{% endif %}
     {{ fit_line(card) }}
-    {% if variant != "slept" %}<span>Synergy: {{ (card.edhrec_synergy * 100) | round(1) }}%</span>{% endif %}
+    {#- Synergy only for cards with EDHRec data: a Deck-tab card missing from the page has none (not 0%). -#}
+    {%- set has_data = card.edhrec_has_data if card.edhrec_has_data is defined else (card.edhrec_inclusion | default(0)) > 0 %}
+    {% if variant != "slept" and has_data %}<span>Synergy: {{ (card.edhrec_synergy * 100) | round(1) }}%</span>{% endif %}
     {{ inclusion_line(card) }}
     {{ price_line(card) }}
     <span>{{ card.rarity | capitalize }}</span>

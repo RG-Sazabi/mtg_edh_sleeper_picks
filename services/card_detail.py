@@ -22,7 +22,7 @@ Two parts carry the logic:
 import re
 from collections.abc import Iterable, Mapping
 
-from services import analysis, bulk, edhrec, scryfall
+from services import analysis, bulk, edhrec, scryfall, tag_policy
 
 COMPARABLES_N = 3
 # Scryfall layouts whose second face is printed on the back of the card; their
@@ -170,15 +170,34 @@ def breakdown(
 
     ``total`` is the model's score under ``inactive`` (respects any length
     normalisation); ``active_sum`` the plain sum of the active weights;
-    ``normalised`` is True when they differ.
+    ``normalised`` is True when they differ (``norm`` names how: "sqrt" =
+    ``active_sum / sqrt(active_count)``).
+
+    With ``collapse_identical`` a group of identical-carrier features is one
+    row (named as the model's breakdown names it; ``also`` lists the card's
+    other members of the group). A switched-off member of a group that is
+    counted through another member is not listed as off: re-enabling it would
+    add nothing. ``deny_category`` / ``deny_reason`` are the row feature's own
+    (a denied member keeps its category even when it is not the group's
+    representative).
     """
     feats = tuple(feats)
     weights = model.weights
-    stats_rows = {s.get("feature"): s for s in model.stats}
+    denylist = model.config.apply_denylist
     active = model.breakdown_features(feats, inactive)
-    off = [
-        (f, weights[f]) for f in feats if f in weights and f in inactive
-    ]
+    carried = [f for f in feats if f in weights]
+    group_of = model.group_members
+    counted = {group_of(f) for f, _ in active}
+    off: list[tuple[str, float]] = []
+    seen_off: set[tuple[str, ...]] = set()
+    for f in carried:
+        if f not in inactive:
+            continue
+        group = group_of(f)
+        if group in counted or group in seen_off:
+            continue
+        seen_off.add(group)
+        off.append((f, weights[f]))
     off.sort(key=lambda fw: abs(fw[1]), reverse=True)
     rows = []
     for f, w in active + off:
@@ -190,7 +209,9 @@ def breakdown(
             state = STATE_MUTED
         else:
             state = STATE_DEFAULT_OFF
-        row = stats_rows.get(f) or {}
+        rule = tag_policy.feature_rule(f) if denylist else None
+        group = group_of(f)
+        also = [m for m in carried if m != f and m in group]
         rows.append({
             "feature": f,
             "kind": kind,
@@ -200,7 +221,9 @@ def breakdown(
             "active": is_active,
             "state": state,
             "description": feature_description(f),
-            "deny_category": row.get("deny_category") or "",
+            "deny_category": rule.category if rule else "",
+            "deny_reason": rule.reason if rule else "",
+            "also": [feature_parts(m)[1] for m in also],
         })
     total = model.score_features(feats, inactive)
     active_sum = sum(w for _, w in active)
@@ -209,6 +232,7 @@ def breakdown(
         "total": total,
         "active_sum": active_sum,
         "normalised": abs(total - active_sum) > 1e-9,
+        "norm": model.config.length_norm,
         "active_count": len(active),
         "inactive_count": len(off),
     }

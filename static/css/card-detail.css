@@ -262,3 +262,6 @@ button.cd-comparable-name { cursor: pointer; text-decoration: underline; text-un
 button.cd-comparable-name:hover { color: #e94560; }
 .cd-comparable-meta { font-size: 0.78rem; color: #aaa; }
 .cd-shared { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+
+.cd-derivation { display: block; margin-top: 0.25rem; font-size: 0.85em; opacity: 0.85; }
+.cd-also { font-style: italic; }

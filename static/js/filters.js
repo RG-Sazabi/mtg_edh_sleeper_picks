@@ -302,17 +302,27 @@
     pauperToggle.addEventListener('change', scheduleRefresh);
     if (hideInDeckToggle) hideInDeckToggle.addEventListener('change', scheduleRefresh);
 
-    // ── Diagnostics: unticking a row mutes it, ticking a denied row allows it ──
+    // ── Diagnostics: unticking a row mutes it, ticking a denied row allows it.
+    //    A row can be a collapsed group: mutes act per member on the server, so
+    //    every member id is sent (data-members; data-denied-members are the
+    //    members that are off by default) ──
+    const idsOf = s => (s || '').split(',').map(x => x.trim()).filter(Boolean);
     featureToggles.forEach(cb => {
       cb.addEventListener('change', () => {
-        const f = cb.dataset.feature;
-        if (cb.dataset.denied === '1') {
-          if (cb.checked) allow.add(f); else allow.delete(f);
-        } else if (cb.checked) {
-          mute.delete(f);
-        } else {
-          mute.add(f);
-        }
+        const members = idsOf(cb.dataset.members);
+        if (!members.length) members.push(cb.dataset.feature);
+        const denied = new Set(idsOf(cb.dataset.deniedMembers));
+        const rowDenied = cb.dataset.denied === '1';
+        members.forEach(f => {
+          if (cb.checked) {
+            mute.delete(f);
+            if (rowDenied) allow.add(f);
+          } else if (denied.has(f)) {
+            allow.delete(f);  // back to off by default
+          } else {
+            mute.add(f);
+          }
+        });
         const row = cb.closest('tr');
         if (row) row.classList.toggle('muted', !cb.checked);
         scheduleRefresh();
@@ -395,7 +405,12 @@
       const title = total > rows.length
         ? `Top ${rows.length} of ${total} features`
         : (rows.length === 1 ? 'Its only feature' : `All ${rows.length} features`);
-      return headHTML + `<strong>${title}</strong>` + rows.map(([f, w]) => {
+      // Under square-root normalisation the weights do not add up to the score.
+      const count = total || rows.length;
+      const norm = card.dataset.norm === 'sqrt'
+        ? `<span class="tip-note">Raw score = sum of all ${count} weights ÷ √${count}</span>`
+        : '';
+      return headHTML + `<strong>${title}</strong>` + norm + rows.map(([f, w]) => {
         const { kind, name } = featureLabel(f);
         return `<span class="tip-row"><span class="kind kind-${escapeHtml(kind)}">${escapeHtml(kind)}</span>`
              + `${escapeHtml(name)}<span class="tip-val">${w >= 0 ? '+' : ''}${Number(w).toFixed(3)}</span></span>`;

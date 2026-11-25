@@ -120,13 +120,17 @@
 <section id="diagnostics-section" class="tab-panel">
   <h2>Diagnostics — Feature Lifts</h2>
   <p>
-    Every Slept On score is the sum of these per-feature weights. For each card
+    Every score is built from these per-feature weights. For each card
     characteristic (type, subtype, or oracle tag), <strong>P(X)</strong> is how
     often {{ commander.name }}'s decks run cards with it, <strong>P(base)</strong>
     is the color-identity baseline, <strong>lift = log(P(X) / P(base))</strong>
     measures over/under-representation, and <strong>weight = P(X) × lift</strong>
-    is the inclusion-weighted contribution actually added to a card's score.
-    Untick a row to switch that feature off: the server re-scores and re-ranks Slept On.
+    is the inclusion-weighted value of the feature.
+    {%- if score_norm == "sqrt" %} A card's raw score is the sum of the weights of the switched-on features it has, divided by the square root of how many there are, so cards with many tags don't win on volume alone.
+    {%- else %} A card's raw score is the sum of the weights of the switched-on features it has.{% endif %}
+    Rows marked "Same cards as" are features carried by exactly the same cards; they count once.
+    Rows with a category badge are non-functional tags (about the card's name, set or flavour), off by default.
+    Untick a row to switch that feature off, or tick one to switch it on: the server re-scores and re-ranks every list.
   </p>
   <div class="table-scroll">
   <table class="diag-table">
@@ -138,14 +142,19 @@
     </thead>
     <tbody>
       {% for s in feature_stats %}
-      {%- set off = (s.feature in selection.mute) or (s.denied and s.feature not in selection.allow) %}
+      {#- A row is one feature or a collapsed group (`members`: features with identical carriers). Mutes act per member on the server, so the checkbox carries every member; the row is on while any member is active. -#}
+      {%- set mem = s.members or [s.feature] %}
+      {%- set dmem = s.denied_members if s.denied_members is defined else ([s.feature] if s.denied else []) %}
+      {%- set ns = namespace(on=false) %}
+      {%- for m in mem %}{% if m not in selection.mute and (m not in dmem or m in selection.allow) %}{% set ns.on = true %}{% endif %}{% endfor %}
+      {%- set off = not ns.on %}
       <tr class="weight-{{ 'pos' if s.weight > 0 else 'neg' }}{{ ' muted' if off }}{{ ' denied' if s.denied }}" data-feature="{{ s.feature }}">
-        <td><input type="checkbox" class="feature-toggle" autocomplete="off" {{ '' if off else 'checked' }} data-feature="{{ s.feature }}" data-denied="{{ 1 if s.denied else 0 }}" aria-label="Use {{ s.name }}"></td>
+        <td><input type="checkbox" class="feature-toggle" autocomplete="off" {{ '' if off else 'checked' }} data-feature="{{ s.feature }}" data-members="{{ mem | join(',') }}" data-denied-members="{{ dmem | join(',') }}" data-denied="{{ 1 if s.denied else 0 }}" aria-label="Use {{ s.name }}"></td>
         <td><span class="kind kind-{{ s.kind }}">{{ s.kind }}</span></td>
         <td>{{ s.name }}
           {%- if s.denied %} <span class="deny-badge" title="Off by default: {{ s.deny_reason }}">{{ s.deny_category or 'non-functional' }}</span>
           {%- if s.deny_reason %}<span class="deny-reason">{{ s.deny_reason }}</span>{% endif %}{% endif %}
-          {%- if s.members and s.members | length > 1 %}<span class="members">Same cards as: {{ s.members | reject("equalto", s.feature) | join(", ") }}</span>{% endif %}
+          {%- if mem | length > 1 %}<span class="members">Same cards as: {% for m in mem if m != s.feature %}{% if m in dmem %}<span class="member-off" title="Off by default on its own">{{ m.split(':', 1)[-1] }}</span>{% else %}{{ m.split(':', 1)[-1] }}{% endif %}{{ ", " if not loop.last }}{% endfor %}</span>{% endif %}
         </td>
         <td>{{ s.support }}</td>
         <td>{{ (s.p_x * 100) | round(1) }}%</td>

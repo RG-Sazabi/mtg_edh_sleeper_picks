@@ -19,6 +19,8 @@
 {% else %}
 {% set bd = breakdown %}
 <article class="cd-fragment" data-oracle-id="{{ card.oracle_id }}" data-name="{{ card.name }}"
+         data-price="{{ card.price_usd if card.price_usd is not none else '' }}" data-fit="{{ card.fit_pct }}"
+         data-scryfall-uri="{{ links.scryfall }}"
          data-score="{{ card.buzzword_score }}" data-total="{{ bd.total }}"
          data-in-deck="{{ 1 if card.in_deck else 0 }}" data-ms="{{ ms }}">
   <div class="cd-layout">
@@ -80,10 +82,16 @@
       <section class="cd-section cd-breakdown" aria-labelledby="cd-breakdown-h">
         <h3 id="cd-breakdown-h">Why it scored</h3>
         <p class="cd-summary">
-          Total <strong class="cd-total">{{ "%.3f" | format(bd.total) }}</strong>
-          from {{ bd.active_count }} active feature{{ "" if bd.active_count == 1 else "s" }}
+          Raw score <strong class="cd-total">{{ "%.3f" | format(bd.total) }}</strong>
+          from {{ bd.active_count }} counted feature{{ "" if bd.active_count == 1 else "s" }}
           {%- if bd.inactive_count %}; {{ bd.inactive_count }} switched off{% endif %}.
-          {% if bd.normalised %}The total is normalised (plain sum of the active weights: {{ "%.3f" | format(bd.active_sum) }}).{% endif %}
+          {%- if bd.normalised and bd.norm == "sqrt" %}
+          <span class="cd-derivation">How it's derived: sum of the counted weights ({{ "%.3f" | format(bd.active_sum) }}) ÷ √{{ bd.active_count }}, so the rows below do not add up to the score.</span>
+          {%- elif bd.normalised %}
+          <span class="cd-derivation">The score is normalised: the counted weights sum to {{ "%.3f" | format(bd.active_sum) }}.</span>
+          {%- elif bd.active_count > 1 %}
+          <span class="cd-derivation">It is the sum of the counted weights.</span>
+          {%- endif %}
         </p>
         {% if bd.rows %}
         <table class="cd-table">
@@ -95,9 +103,10 @@
                 {% if row.kind %}<span class="cd-kind cd-kind-{{ row.kind }}">{{ row.kind }}</span>{% endif %}
                 <span class="cd-feature-name">{{ row.name }}</span>
                 {% if row.description %}<span class="cd-desc">{{ row.description }}</span>{% endif %}
+                {% if row.also %}<span class="cd-desc cd-also">Same cards as: {{ row.also | join(", ") }} (counted once)</span>{% endif %}
               </td>
               <td class="cd-num">{{ "%+.3f" | format(row.weight) }}</td>
-              <td class="cd-state">{% if row.active %}Counted{% elif row.state == "muted" %}Muted{% else %}Off by default{% if row.deny_category %} ({{ row.deny_category }}){% endif %}{% endif %}</td>
+              <td class="cd-state"{% if row.deny_reason %} title="{{ row.deny_reason }}"{% endif %}>{% if row.active %}Counted{% elif row.state == "muted" %}Muted{% else %}Off by default{% if row.deny_category %} <span class="deny-badge">{{ row.deny_category }}</span>{% endif %}{% endif %}</td>
             </tr>
           {% endfor %}
           </tbody>
