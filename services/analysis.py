@@ -145,6 +145,7 @@ DEFAULT_CONFIG = ScoringConfig(
     exclude_basics_from_estimation=True,
     inherit_functional_parents=True,
     collapse_identical=True,
+    shrinkage_kappa=2.0,
 )
 
 _LENGTH_NORMS = ("none", "sqrt")

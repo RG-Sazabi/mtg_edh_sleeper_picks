@@ -3,43 +3,43 @@
   "top10": [
     {
       "name": "Ajani, Sleeper Agent",
-      "score": 0.89332
+      "score": 0.771069
     },
     {
       "name": "Vraska, Betrayal's Sting",
-      "score": 0.820147
-    },
-    {
-      "name": "Contagion Engine",
-      "score": 0.731889
+      "score": 0.738041
     },
     {
       "name": "Yawgmoth, Thran Physician",
-      "score": 0.690332
+      "score": 0.633133
     },
     {
-      "name": "Shalai, Voice of Plenty",
-      "score": 0.67467
+      "name": "Contagion Engine",
+      "score": 0.619751
     },
     {
       "name": "The Theorist, Jace Beleren",
-      "score": 0.63992
+      "score": 0.614595
+    },
+    {
+      "name": "Shalai, Voice of Plenty",
+      "score": 0.603039
     },
     {
       "name": "Bristly Bill, Spine Sower",
-      "score": 0.607208
+      "score": 0.556381
     },
     {
       "name": "Ajani, Mentor of Heroes",
-      "score": 0.585669
-    },
-    {
-      "name": "Teferi, Who Slows the Sunset",
-      "score": 0.563552
+      "score": 0.524341
     },
     {
       "name": "Staff of Compleation",
-      "score": 0.562873
+      "score": 0.522409
+    },
+    {
+      "name": "Contaminant Grafter",
+      "score": 0.520322
     }
   ]
 }
