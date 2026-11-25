@@ -36,7 +36,7 @@ import os
 import re
 import sys
 import time
-from dataclasses import fields
+from dataclasses import dataclass, fields
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -338,12 +338,61 @@ def latest_baseline(directory: Path = RESULTS_DIR) -> dict | None:
         return json.load(fh)
 
 
+@dataclass(frozen=True)
+class GateExemption:
+    """A ``DEFAULT_CONFIG`` value shipped without a passing gate, by decision."""
+
+    flag: str
+    value: object
+    decided: str  # ISO date
+    by: str
+    reason: str
+
+
+# The only flags that may ship in DEFAULT_CONFIG without a passing gate report.
+# An exemption still needs a committed (failing) report that tests the flag, so
+# the evidence was seen when the decision was made. Add entries only for a
+# recorded customer / PM decision; tests/test_loo.py pins this list.
+GATE_EXEMPTIONS: tuple[GateExemption, ...] = (
+    GateExemption(
+        flag="apply_denylist",
+        value=True,
+        decided="2026-11-25",
+        by="customer (PRD 10.0, Q4: non-functional tags off by default, "
+        "re-enableable in Diagnostics)",
+        reason="Fails the recall gate on its own (card 61/119 -> 54/113, cycle "
+        "56/115 -> 54/110) because the removed set / cycle tags were vouching "
+        "for held-out cycle-mates (PRD risk R1); the full stack with it passes "
+        "(83/135).",
+    ),
+)
+
+
+def _exemption(name: str, value) -> GateExemption | None:
+    return next(
+        (e for e in GATE_EXEMPTIONS if e.flag == name and e.value == value), None
+    )
+
+
+def _tests_flag(report: dict, name: str, value) -> bool:
+    """The report's candidate sets ``name`` to ``value`` and its baseline does
+    not (a report that merely carries the value from its baseline is not
+    evidence for the flag)."""
+    specs = report["specs"]
+    if specs["candidate"]["config"].get(name) != value:
+        return False
+    base = (specs.get("baseline") or {}).get("config") or {}
+    return base.get(name) != value
+
+
 def flags_without_passing_report(directory: Path = RESULTS_DIR) -> list[str]:
     """
     PRD goal G3: every ``ScoringConfig`` field on which ``DEFAULT_CONFIG``
-    differs from ``ScoringConfig()`` needs a committed candidate report whose
-    candidate config has that value and whose gate (on its ``gate_holdout``)
-    passed. Returns the fields lacking one (``[]`` = compliant).
+    differs from ``ScoringConfig()`` needs a committed candidate report that
+    tests that value (``_tests_flag``) and whose gate (on its
+    ``gate_holdout``) passed, or a ``GATE_EXEMPTIONS`` entry plus a committed
+    report testing it (passed or not). Returns the fields lacking that
+    (``[]`` = compliant).
     """
     base, current = analysis.ScoringConfig(), analysis.DEFAULT_CONFIG
     flipped = {
@@ -359,15 +408,15 @@ def flags_without_passing_report(directory: Path = RESULTS_DIR) -> list[str]:
         if r.get("kind") == "candidate"
         and not r["specs"]["candidate"].get("extra_deny")
     ]
-    return [
-        name
-        for name, value in flipped.items()
-        if not any(
-            r["specs"]["candidate"]["config"].get(name) == value
-            and r["gate"][r["gate_holdout"]]["passed"]
-            for r in reports
-        )
-    ]
+    missing = []
+    for name, value in flipped.items():
+        tested = [r for r in reports if _tests_flag(r, name, value)]
+        if any(r["gate"][r["gate_holdout"]]["passed"] for r in tested):
+            continue
+        if tested and _exemption(name, value):
+            continue
+        missing.append(name)
+    return missing
 
 
 def _report_header(kind: str, store: dict, runs: dict, started: float) -> dict:

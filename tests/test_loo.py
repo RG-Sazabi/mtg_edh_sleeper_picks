@@ -495,6 +495,67 @@ def test_flipped_default_flags_have_passing_reports():
     assert eval_scoring.latest_baseline() is not None
 
 
+def test_gate_exemptions_are_explicit_and_narrow():
+    """The only flag shipped without a passing gate: the tag denylist, by the
+    customer decision of 2026-11-25 (PRD 10.0, Q4)."""
+    assert [(e.flag, e.value, e.decided) for e in eval_scoring.GATE_EXEMPTIONS] == [
+        ("apply_denylist", True, "2026-11-25")
+    ]
+    for e in eval_scoring.GATE_EXEMPTIONS:
+        assert e.reason and e.by
+
+
+def _flag_report(cfg, base_cfg, passed, holdout="cycle"):
+    return {
+        "kind": "candidate", "gate_holdout": holdout,
+        "specs": {"candidate": loo.EvalSpec(cfg).describe(),
+                  "baseline": loo.EvalSpec(base_cfg).describe()},
+        "gate": {holdout: {"passed": passed}},
+    }
+
+
+def test_exempt_flag_still_needs_a_report_testing_it(tmp_path, monkeypatch):
+    deny = analysis.ScoringConfig(apply_denylist=True)
+    monkeypatch.setattr(analysis, "DEFAULT_CONFIG", deny)
+    # No report at all: the exemption alone is not enough.
+    assert eval_scoring.flags_without_passing_report(tmp_path) == ["apply_denylist"]
+    # A failing report that tests the flag + the exemption: compliant.
+    eval_scoring.write_report(
+        _flag_report(deny, analysis.ScoringConfig(), False), tmp_path / "a.json"
+    )
+    assert eval_scoring.flags_without_passing_report(tmp_path) == []
+
+
+def test_failing_flag_without_exemption_is_reported(tmp_path, monkeypatch):
+    both = analysis.ScoringConfig(apply_denylist=True, collapse_identical=True)
+    monkeypatch.setattr(analysis, "DEFAULT_CONFIG", both)
+    deny = analysis.ScoringConfig(apply_denylist=True)
+    eval_scoring.write_report(
+        _flag_report(deny, analysis.ScoringConfig(), False), tmp_path / "a.json"
+    )
+    eval_scoring.write_report(_flag_report(both, deny, False), tmp_path / "b.json")
+    assert eval_scoring.flags_without_passing_report(tmp_path) == [
+        "collapse_identical"
+    ]
+
+
+def test_report_carrying_a_flag_from_its_baseline_is_not_evidence(
+    tmp_path, monkeypatch
+):
+    both = analysis.ScoringConfig(apply_denylist=True, collapse_identical=True)
+    collapse = analysis.ScoringConfig(collapse_identical=True)
+    monkeypatch.setattr(analysis, "DEFAULT_CONFIG", collapse)
+    # Passing, but it tests apply_denylist; collapse_identical was in its baseline.
+    eval_scoring.write_report(_flag_report(both, collapse, True), tmp_path / "a.json")
+    assert eval_scoring.flags_without_passing_report(tmp_path) == [
+        "collapse_identical"
+    ]
+    eval_scoring.write_report(
+        _flag_report(collapse, analysis.ScoringConfig(), True), tmp_path / "b.json"
+    )
+    assert eval_scoring.flags_without_passing_report(tmp_path) == []
+
+
 def test_flag_report_check(tmp_path, monkeypatch):
     flipped = analysis.ScoringConfig(collapse_identical=True)
     monkeypatch.setattr(analysis, "DEFAULT_CONFIG", flipped)
