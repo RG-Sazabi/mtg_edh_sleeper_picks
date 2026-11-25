@@ -161,7 +161,6 @@ def test_model_is_immutable(loaded_bulk):
 @pytest.mark.parametrize(
     "override",
     [
-        {"collapse_identical": True},
         {"length_norm": "sqrt"},
         {"shrinkage_kappa": 2.0},
     ],
@@ -179,6 +178,7 @@ def test_unimplemented_flags_raise(override, loaded_bulk):
         {"apply_denylist": True},
         {"inherit_functional_parents": True},
         {"exclude_basics_from_estimation": True},
+        {"collapse_identical": True},
     ],
 )
 def test_wp2b_flags_are_implemented(override, loaded_bulk):

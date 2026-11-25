@@ -140,6 +140,7 @@ STACK = {**DENY, "inherit_functional_parents": True,
         ("krenko-mob-boss", _spec(**DENY), "card"),
         ("krenko-mob-boss", _spec(exclude_basics_from_estimation=True), "card"),
         ("krenko-mob-boss", _spec(**DENY, inherit_functional_parents=True), "cycle"),
+        ("vazi-keen-negotiator", _spec(**DENY, collapse_identical=True), "cycle"),
     ],
 )
 def test_incremental_equals_full_recomputation(slug, spec, holdout, loaded_bulk):

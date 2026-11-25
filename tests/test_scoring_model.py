@@ -180,11 +180,106 @@ def test_inheritance_leaves_functional_tags_alone(policy):
 
 
 # --------------------------------------------------------------------------
+# 2: collapse identical carrier sets
+# --------------------------------------------------------------------------
+
+COLLAPSE = Cfg(collapse_identical=True)
+
+
+def _collapse_set():
+    # zz-alpha / zz-beta / cycle-zz-twin share carriers c0-c3; zz-gamma differs.
+    return [
+        _card(f"c{i}", 0.5 + 0.05 * i, 0.3, "zz-alpha", "zz-beta", "cycle-zz-twin",
+              "zz-gamma" if i < 3 else "zz-solo")
+        for i in range(4)
+    ] + [_card("e", 0.2, 0.0, "zz-gamma")]
+
+
+def test_identical_carriers_form_one_group(policy):
+    plain = analysis.build_model(_collapse_set())
+    model = analysis.build_model(_collapse_set(), config=COLLAPSE)
+    members = ["otag:cycle-zz-twin", "otag:zz-alpha", "otag:zz-beta"]
+    (row,) = [r for r in model.stats if len(r["members"]) > 1]
+    assert row["members"] == members
+    assert row["feature"] == "otag:cycle-zz-twin"  # first member (no denylist)
+    w = plain.weights["otag:zz-alpha"]
+    assert plain.weights["otag:zz-beta"] == plain.weights["otag:cycle-zz-twin"] == w
+    assert all(model.weights[m] == w for m in members)
+    assert len(model.stats) == len(plain.stats) - 2
+    assert model.group_members("otag:zz-beta") == tuple(members)
+    assert model.group_members("otag:zz-gamma") == ("otag:zz-gamma",)
+
+    every = _feats(model, _card("x", 0, 0, "zz-alpha", "zz-beta", "cycle-zz-twin"))
+    assert plain.score_features(every) == pytest.approx(3 * w)
+    assert model.score_features(every) == w  # one fact, counted once
+    assert model.breakdown_features(every) == [("otag:cycle-zz-twin", w)]
+    beta = _feats(model, _card("y", 0, 0, "zz-beta"))
+    # Named by a member the card carries, never by one it lacks.
+    assert model.breakdown_features(beta) == [("otag:zz-beta", w)]
+
+
+def test_collapsed_mutes_act_per_member(policy):
+    model = analysis.build_model(_collapse_set(), config=COLLAPSE)
+    w = model.weights["otag:zz-alpha"]
+    both = _feats(model, _card("x", 0, 0, "zz-alpha", "zz-beta"))
+    assert model.score_features(both, frozenset({"otag:zz-alpha"})) == w
+    assert model.breakdown_features(both, frozenset({"otag:zz-alpha"})) == [
+        ("otag:zz-beta", w)
+    ]
+    assert model.score_features(both, frozenset({"otag:zz-alpha", "otag:zz-beta"})) == 0
+
+
+def test_collapsed_group_with_denied_member(policy):
+    model = analysis.build_model(
+        _collapse_set(), config=Cfg(collapse_identical=True, apply_denylist=True)
+    )
+    (row,) = [r for r in model.stats if len(r["members"]) > 1]
+    assert row["feature"] == "otag:zz-alpha"  # first non-denied member
+    assert row["denied"] is False and row["deny_category"] == ""
+    assert row["denied_members"] == ["otag:cycle-zz-twin"]
+    assert model.default_inactive == {"otag:cycle-zz-twin"}
+    w = model.weights["otag:zz-alpha"]
+    twin = _feats(model, _card("x", 0, 0, "cycle-zz-twin"))
+    assert model.score_features(twin) == 0  # only a denied member
+    assert model.score_features(twin, frozenset()) == w  # allow= re-enables it
+    pair = _feats(model, _card("y", 0, 0, "cycle-zz-twin", "zz-beta"))
+    # Re-enabling a denied tag that duplicates an active one adds nothing.
+    assert model.score_features(pair) == model.score_features(pair, frozenset()) == w
+
+
+def test_fully_denied_group_is_denied(policy):
+    cards = [_card(f"c{i}", 0.5, 0.2, "cycle-zz-a", "cycle-zz-b", "zz-keep")
+             for i in range(3)] + [_card("d", 0.4, 0.1, "zz-keep")]
+    model = analysis.build_model(
+        cards, config=Cfg(collapse_identical=True, apply_denylist=True)
+    )
+    rows = {r["feature"]: r for r in model.stats}
+    group = rows["otag:cycle-zz-a"]
+    assert group["members"] == ["otag:cycle-zz-a", "otag:cycle-zz-b"]
+    assert group["denied"] is True and group["deny_category"] == "cycle"
+    assert model.default_inactive == {"otag:cycle-zz-a", "otag:cycle-zz-b"}
+
+
+def test_ur_dragon_roll_d20_and_ancient_dragon_cycle_collapse(loaded_bulk):
+    """PRD step 2: The Ur-Dragon's roll-d20 and cycle-clb-ancient-dragon share
+    their five carriers. (dnd-monster, named in the PRD too, has six carriers
+    on the 2026-11-25 data, so it stays its own row.)"""
+    cmd = loo.prepare_commander(edhrec_data("the-ur-dragon"))
+    model = analysis.build_model(cmd.page_cards, config=COLLAPSE)
+    group = model.group_members("otag:roll-d20")
+    assert group == ("otag:cycle-clb-ancient-dragon", "otag:roll-d20")
+    rows = [r for r in model.stats if "otag:roll-d20" in r["members"]]
+    assert len(rows) == 1
+    card = {"otags": ["roll-d20", "cycle-clb-ancient-dragon"]}
+    assert model.score(card) == model.weights["otag:roll-d20"]
+
+
+# --------------------------------------------------------------------------
 # Through the pipeline (DEFAULT_CONFIG patched; the shipped default is untouched)
 # --------------------------------------------------------------------------
 
 FULL = Cfg(apply_denylist=True, inherit_functional_parents=True,
-           exclude_basics_from_estimation=True)
+           exclude_basics_from_estimation=True, collapse_identical=True)
 
 
 def _resolve(query=""):
