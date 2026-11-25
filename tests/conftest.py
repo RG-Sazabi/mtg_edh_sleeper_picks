@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 import requests
 
-from services import bulk, scryfall
+from services import archidekt, bulk, edhrec, scryfall
 from tests.helpers import (
     BULK_FIXTURES,
     EDHREC_PAGES,
@@ -48,6 +48,18 @@ def _block_network(request, monkeypatch):
         raise AssertionError(f"real network access in an offline test: {method} {url}")
 
     monkeypatch.setattr(requests.sessions.Session, "request", _blocked)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_caches():
+    """Every test starts with empty in-process caches (EDHRec pages, Archidekt
+    decks). Tests swap pages and stores freely, and both test bulk stores report
+    generation 0, so nothing may survive from one test to the next."""
+    edhrec.clear_cache()
+    archidekt.clear_cache()
+    yield
+    edhrec.clear_cache()
+    archidekt.clear_cache()
 
 
 class FakeResponse:

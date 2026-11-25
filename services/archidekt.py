@@ -20,6 +20,8 @@ import re
 
 import requests
 
+from .ttl_cache import TTLCache
+
 HEADERS = {"User-Agent": "mtg-edh-sleeper-picks/1.0 (personal project)"}
 API_BASE = "https://archidekt.com/api/decks"
 
@@ -50,6 +52,7 @@ def _fetch(deck_id: str) -> dict | None:
     ``None`` on any error. Mirrors ``edhrec._fetch_json_dict``.
     """
     url = f"{API_BASE}/{deck_id}/"
+    logger.info("Archidekt GET %s", url)
     try:
         resp = requests.get(url, headers=HEADERS, timeout=10)
         resp.raise_for_status()
@@ -120,17 +123,49 @@ def _card_names(deck: dict) -> list[str]:
     return names
 
 
-def get_deck(deck_id: str) -> dict | None:
+# Parsed decks, cached per deck id for a short while (Milestone 1, WP-1): the
+# index route's deck lookup and the commander page that follows it, plus every
+# panel request, share one fetch. Short TTL because the user may be editing the
+# deck on Archidekt; ``refresh`` forces a refetch. Failures are never cached.
+DECK_TTL_SECONDS = 5 * 60
+DECK_CACHE_SIZE = 16
+_deck_cache = TTLCache(maxsize=DECK_CACHE_SIZE, ttl=DECK_TTL_SECONDS)
+
+
+def clear_cache() -> None:
+    """Forget every cached deck (tests; never needed in normal use)."""
+    _deck_cache.invalidate()
+
+
+def _copy(deck: dict) -> dict:
+    return {
+        "deck_id": deck["deck_id"],
+        "commander_names": list(deck["commander_names"]),
+        "card_names": list(deck["card_names"]),
+    }
+
+
+def get_deck(deck_id: str, refresh: bool = False) -> dict | None:
     """
     Fetch + parse an Archidekt deck by id. Returns
     ``{"deck_id", "commander_names", "card_names"}`` or ``None`` on fetch
-    failure. Never raises.
+    failure. Never raises. Served from a 5-minute cache (``refresh`` refetches);
+    each call returns its own copy, so callers may mutate it freely.
     """
-    deck = _fetch(deck_id)
-    if deck is None:
-        return None
-    return {
-        "deck_id": deck_id,
-        "commander_names": _commander_names(deck),
-        "card_names": _card_names(deck),
-    }
+    if refresh:
+        _deck_cache.invalidate(deck_id)
+
+    def build():
+        deck = _fetch(deck_id)
+        if deck is None:
+            return None
+        return {
+            "deck_id": deck_id,
+            "commander_names": _commander_names(deck),
+            "card_names": _card_names(deck),
+        }
+
+    parsed = _deck_cache.get_or_build(
+        deck_id, build, ttl=lambda d: DECK_TTL_SECONDS if d is not None else 0
+    )
+    return _copy(parsed) if parsed is not None else None
