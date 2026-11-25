@@ -104,7 +104,9 @@ def test_top10_matches_golden(client):
     golden = json.loads(
         (FIXTURES / "golden_top10_atraxa.json").read_text(encoding="utf-8")
     )["top10"]
-    page = _text(client.get("/commander/atraxa-praetors-voice"))
+    # The golden list is the unfiltered score order; since WP-3 the page renders
+    # the server-selected Top 10, so lift the inclusion cap to see all of it.
+    page = _text(client.get("/commander/atraxa-praetors-voice?incl_cap=100"))
     _, top_names = slept_on_grids(page)[0]
     assert top_names[:10] == [c["name"] for c in golden]
 

@@ -1,13 +1,20 @@
-{% from "_card.html" import card_item %}
+{% from "_card.html" import card_tile %}
+{# Fragment: featured rows and categories already filtered (Pauper + price) and emptied ones omitted by pipeline.build_panel. #}
+{% if qualifying is defined %}
+<p class="panel-count">Showing {{ "{:,}".format(qualifying) }} of {{ "{:,}".format(pool_size) }} recommended cards.</p>
+{% endif %}
+{% if not edhrec_cards and not featured %}
+<p class="empty-note">No recommended cards match the current filters.</p>
+{% endif %}
   {% for sec in featured %}
   <h3>{{ sec.header }}</h3>
   <div class="card-grid">
-    {% for card in sec.cards %}{{ card_item(card) }}{% endfor %}
+    {% for card in sec.cards %}{{ card_tile(card) }}{% endfor %}
   </div>
   {% endfor %}
   {% for category, cat_cards in edhrec_cards | groupby("edhrec_category") %}
   <h3>{{ category }}</h3>
   <div class="card-grid">
-    {% for card in cat_cards %}{{ card_item(card) }}{% endfor %}
+    {% for card in cat_cards %}{{ card_tile(card) }}{% endfor %}
   </div>
   {% endfor %}

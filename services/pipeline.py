@@ -33,10 +33,6 @@ Caches (PRD section 5.5), all in-process:
   ``ScoringConfig``), LRU 8. Budget and bracket are deliberately absent: they do
   not move scores; their inclusion data is joined at selection time;
 - rankings for non-default inactive sets, LRU 4 per pool.
-
-``LEGACY_CLIENT_FILTERS``: while True (until WP-3 switches the front end) the page
-context also carries today's 100-card pools and the feature weights, so the
-current ``filters.js`` keeps filtering in the browser exactly as before.
 """
 
 import hashlib
@@ -55,12 +51,6 @@ from services.selection import Candidate, Join
 from services.ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
-
-# Until WP-3: render the legacy context keys (overall_pool, top_overall_n,
-# type_sections, feature_weights) so the client-side filters keep working.
-LEGACY_CLIENT_FILTERS = True
-# Legacy only: each Slept On grid renders this many cards for the client to filter.
-LEGACY_SECTION_CAP = 100
 
 TOP_OVERALL_N = 10
 PANELS = ("slept-on", "edhrec", "deck")
@@ -548,7 +538,6 @@ class Resolved:
             config=model.config,
         )
         feats = model.canonical(raw)
-        card["features"] = list(raw)
         card["buzzword_score"] = model.score_features(feats, self.inactive)
         card["in_deck"] = analysis.normalize_name(card["name"]) in self.deck_names
         self._decorate(card, feats, card["buzzword_score"])
@@ -573,7 +562,6 @@ class Resolved:
         if hit:
             card["edhrec_inclusion"] = hit["inclusion"]
             card["edhrec_synergy"] = hit["synergy"]
-        card["features"] = list(self.pool.raw[index])
         card["in_edhrec"] = cand.key in self.edhrec_names
         card["in_deck"] = cand.key in self.deck_names
         self._decorate(card, self.pool.feats[index], score)
@@ -602,39 +590,6 @@ class Resolved:
             "pool_size": picked["pool_size"],
             "qualifying": picked["qualifying"],
         }
-
-    def legacy_pools(self) -> tuple[list[dict], list[dict]]:
-        """
-        Today's unfiltered pools for the legacy client: the top
-        ``LEGACY_SECTION_CAP`` positive-scoring cards overall, and per type
-        section (all seven, empty ones included, as the old page rendered).
-        """
-        cap = LEGACY_SECTION_CAP
-        labels = [label for label, _ in analysis.SLEPT_ON_TYPE_SECTIONS]
-        overall: list[int] = []
-        buckets: dict[str, list[int]] = {label: [] for label in labels}
-        scores = self.ranking.scores
-        candidates = self.pool.candidates
-        for i in self.ranking.order:
-            if not scores[i] > 0:
-                break
-            if len(overall) < cap:
-                overall.append(i)
-            for label in candidates[i].sections:
-                if len(buckets[label]) < cap:
-                    buckets[label].append(i)
-            if len(overall) >= cap and all(len(b) >= cap for b in buckets.values()):
-                break
-        overall_pool = [self.card(i) for i in overall]
-        type_sections = [
-            {
-                "label": label,
-                "type": type_name,
-                "cards": [self.card(i) for i in buckets[label]],
-            }
-            for label, type_name in analysis.SLEPT_ON_TYPE_SECTIONS
-        ]
-        return overall_pool, type_sections
 
 
 def resolve(
@@ -847,12 +802,6 @@ class CommanderView:
             "selection": r.sel.as_dict(),
             "view_query": view.query(),
         }
-        if LEGACY_CLIENT_FILTERS:
-            overall_pool, type_sections = r.legacy_pools()
-            ctx["overall_pool"] = overall_pool
-            ctx["top_overall_n"] = TOP_OVERALL_N
-            ctx["type_sections"] = type_sections
-            ctx["feature_weights"] = dict(r.model.weights)
         return ctx
 
 
