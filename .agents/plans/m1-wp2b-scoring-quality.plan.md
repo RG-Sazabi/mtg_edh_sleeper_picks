@@ -91,3 +91,31 @@ Then: Top 10 before/after per panel commander, G4 metrics, final recommendation.
 ## Needs from files outside this package (worked around, not changed)
 - `bulk.all_tags()` (public list of tag slugs) for `unmatched_rules()`;
   worked around by reading `bulk._store.tag_parents` after `ensure_loaded()`.
+
+## Results (2026-11-25 cache, `tools/eval_results/2026-11-25-*.json`)
+
+Pooled held-out top-synergy-quartile cards in the top 1% / top 5% (252 cards):
+
+| Step | Cumulative config | card | cycle | Gate (protocol) | Strict |
+|---|---|---|---|---|---|
+| baseline | default | 61/119 | 56/115 | | |
+| 1a deny | + apply_denylist | 54/113 | 54/110 | FAIL (cycle), ships by decision | FAIL |
+| 1a basics | + exclude_basics | 54/113 | 54/110 | PASS (cycle) | PASS |
+| 1b | + inherit_functional_parents | 54/113 | 54/110 | PASS (cycle) | PASS |
+| 2 | + collapse_identical | 55/113 | 55/110 | PASS (cycle) | PASS |
+| 3 | + length_norm=sqrt | 69/127 | 67/125 | FAIL (card: Ur-Dragon -4 at 5%) | FAIL |
+| 4 | step 2 + shrinkage_kappa=2 | 59/117 | 59/114 | PASS (card) | PASS |
+| 3' | step 4 + length_norm=sqrt | 83/135 | 82/132 | PASS (card and cycle) | PASS |
+
+Borderline families on top of 1a (cycle): structure 51/108, vanilla 53/109;
+both lower recall, so both stay on.
+
+## Recommended flip order (follow-up, after WP-3; one commit per flag)
+
+apply_denylist, exclude_basics_from_estimation, inherit_functional_parents,
+collapse_identical, shrinkage_kappa=2.0, length_norm="sqrt" (sqrt last: it only
+passes once shrinkage is in). Per flip: edit DEFAULT_CONFIG, run
+`python -m tools.eval_scoring --baseline <previous cumulative> --candidate <flag>`
+(gate holdout as in the table), `UPDATE_GOLDEN=1 python -m pytest
+tests/test_scoring.py -k golden`, regenerate the route-context snapshots, and
+commit with the report.
