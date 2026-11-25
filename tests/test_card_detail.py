@@ -233,6 +233,9 @@ def test_links_and_mana_symbols():
         "/commanders/atraxa-praetors-voice"
     )
     assert card_detail.mana_symbols("{2}{G/U}{W/P}") == ["2", "G/U", "W/P"]
+    assert card_detail.plain_description(
+        "See [sweeper](sweeper) and [multi removal](/tags/card/multi-removal)."
+    ) == "See sweeper and multi removal."
     assert not card_detail.is_plausible_oracle_id("../../etc")
     assert card_detail.is_plausible_oracle_id("cbe3a4e7-5dbe-4f58-8ee6-a1762b65acfd")
 

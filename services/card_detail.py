@@ -34,6 +34,7 @@ FACE_NAME_SEP = " // "
 EDHREC_SITE = "https://edhrec.com"
 
 _ORACLE_ID_RE = re.compile(r"^[0-9a-fA-F-]{8,64}$")
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _MANA_SYMBOL_RE = re.compile(r"\{([^}]+)\}")
 
 STATE_ACTIVE = "active"
@@ -139,10 +140,16 @@ def feature_parts(feature: str) -> tuple[str, str]:
     return (kind, name) if sep else ("", feature)
 
 
+def plain_description(text: str) -> str:
+    """Scryfall tag descriptions use Markdown links (``[sweeper](sweeper)``);
+    keep the link text only."""
+    return _MD_LINK_RE.sub(r"\1", text or "").strip()
+
+
 def feature_description(feature: str) -> str:
     """Scryfall's description for an oracle-tag feature, else ``""``."""
     kind, name = feature_parts(feature)
-    return bulk.tag_description(name) if kind == "otag" else ""
+    return plain_description(bulk.tag_description(name)) if kind == "otag" else ""
 
 
 def breakdown(
