@@ -59,10 +59,10 @@ rollup consults the pure ``bulk`` hierarchy lookups (``tag_depth`` /
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from math import log
+from math import log, sqrt
 from types import MappingProxyType
 
-from services import bulk
+from services import bulk, tag_policy
 
 logger = logging.getLogger(__name__)
 
@@ -98,10 +98,28 @@ class ScoringConfig:
     How a ``FeatureModel`` is estimated and applied. Every default reproduces the
     original feature-lift model exactly (``DEFAULT_CONFIG``).
 
-    ``min_support`` and ``eps`` are live. The remaining flags are placeholders for
-    Milestone 1 WP-2b and are NOT implemented yet: ``build_model`` /
-    ``raw_features`` raise ``NotImplementedError`` for any non-default value, so a
-    half-wired flag can never silently change scores.
+    Milestone 1 WP-2b flags (PRD WP-2b / section 6; each one is evidence-gated
+    by ``tools/eval_scoring.py`` before it may be flipped in ``DEFAULT_CONFIG``):
+
+    - ``apply_denylist``: oracle tags that ``services.tag_policy`` classifies as
+      non-functional (cycle, name, errata, product, design, trivia, flavour)
+      keep their weight and Diagnostics row but are muted by default: their rows
+      carry ``denied`` / ``deny_category`` / ``deny_reason`` and the features are
+      in ``model.default_inactive`` (re-enabled per request with ``allow``).
+    - ``inherit_functional_parents``: a denied raw tag also contributes its
+      nearest non-denied ancestors (``tag_policy.functional_parents``) before
+      level capping, so ``cycle-ons-fetchland`` still says ``fetchland``.
+      Changes raw features (the only flag that does).
+    - ``exclude_basics_from_estimation``: basic lands are dropped from the
+      estimation set (they are never candidates either).
+    - ``collapse_identical``: features with identical carrier sets in the
+      estimation set form one group (one stats row listing ``members``, one
+      weight), counted once for a card carrying any *active* member.
+    - ``length_norm="sqrt"``: score = sum of active group weights / sqrt(k), k
+      = number of active weighted groups the card carries.
+    - ``shrinkage_kappa``: kappa pseudo-cards at the estimation set's mean
+      inclusion and mean baseline are added to every feature's averages
+      (Ferrone 2026, section 7 "Small support").
     """
 
     apply_denylist: bool = False
@@ -119,26 +137,18 @@ DEFAULT_CONFIG = ScoringConfig()
 _LENGTH_NORMS = ("none", "sqrt")
 
 
-def _require_implemented(config: ScoringConfig) -> None:
-    """Raise for any ScoringConfig option that WP-0 does not implement yet."""
+def _validate(config: ScoringConfig) -> None:
+    """Reject ScoringConfig values that have no meaning."""
     if config.length_norm not in _LENGTH_NORMS:
         raise ValueError(f"unknown length_norm {config.length_norm!r}")
-    pending = [
-        name
-        for name, on in (
-            ("apply_denylist", config.apply_denylist),
-            ("inherit_functional_parents", config.inherit_functional_parents),
-            ("exclude_basics_from_estimation", config.exclude_basics_from_estimation),
-            ("collapse_identical", config.collapse_identical),
-            ("length_norm", config.length_norm != "none"),
-            ("shrinkage_kappa", config.shrinkage_kappa != 0.0),
-        )
-        if on
-    ]
-    if pending:
-        raise NotImplementedError(
-            f"ScoringConfig option(s) not implemented yet: {', '.join(pending)}"
-        )
+    if config.shrinkage_kappa < 0:
+        raise ValueError(f"shrinkage_kappa must be >= 0, got {config.shrinkage_kappa}")
+
+
+def _is_basic_land(card: dict) -> bool:
+    """True for a card whose (front-face) supertypes include Basic."""
+    left = (card.get("type_line", "") or "").split("//", 1)[0].split("—", 1)[0]
+    return "Basic" in left.split()
 
 
 def normalize_name(name: str) -> str:
@@ -191,18 +201,26 @@ def raw_features(
     which are flat and emitted unchanged only when include_types is True
     (default off, so oracle-tag themes drive scoring).
 
-    ``config`` matters only for ``inherit_functional_parents`` (WP-2b; not
-    implemented yet, raises). No other ScoringConfig option changes raw features.
+    ``config`` matters only for ``inherit_functional_parents`` (PRD 6.4): each
+    raw tag that ``tag_policy`` denies also contributes its nearest non-denied
+    ancestors *before* capping (the denied tag itself is still emitted; whether
+    it scores is the model's default-inactive business). Without this, a tag at
+    or above the level that is denied carries the card's only link to facts such
+    as ``tapland`` or ``counterspell``. No other ScoringConfig option changes raw
+    features, so feature generation stays independent of every mute state.
     """
-    if config.inherit_functional_parents:
-        raise NotImplementedError(
-            "ScoringConfig option(s) not implemented yet: inherit_functional_parents"
-        )
     feats: set[str] = set()
     if include_types:
         feats |= _type_and_sub_features(card.get("type_line", "") or "")
     depth = LEVEL_DEPTHS.get(level, LEVEL_DEPTHS[DEFAULT_LEVEL])
-    for tag in card.get("otags", []) or []:
+    tags = card.get("otags", []) or []
+    if config.inherit_functional_parents and tags:
+        inherited: set[str] = set()
+        for tag in tags:
+            inherited |= tag_policy.functional_parents(tag)
+        if inherited:
+            tags = list(tags) + sorted(inherited.difference(tags))
+    for tag in tags:
         if bulk.tag_depth(tag) <= depth:
             feats.add(f"otag:{tag}")
         else:
@@ -251,31 +269,65 @@ def _estimate_stats(
     Per-feature estimation behind the weights (the body of the original
     ``compute_feature_stats``; see its docstring for the maths). Returns rows
     sorted by ``weight`` descending.
+
+    WP-2b options handled here (all off in ``DEFAULT_CONFIG``, which leaves the
+    rows identical to the original, key for key):
+
+    - ``exclude_basics_from_estimation``: basic lands are skipped entirely, so
+      a feature carried only by basics (Atraxa's ``eponymous``) loses support.
+    - ``shrinkage_kappa`` (kappa > 0): with ``i_bar`` / ``b_bar`` the mean
+      inclusion / baseline over the estimation set,
+      ``P_X = (sum i + kappa * i_bar) / (n + kappa)`` and likewise ``P_B``; a
+      thinly supported lift is pulled toward the page-wide lift ``log(i_bar /
+      b_bar)``. ``min_support`` still applies to the raw support ``n``.
+    - ``apply_denylist``: rows gain ``denied`` / ``deny_category`` /
+      ``deny_reason`` (``tag_policy``); weights are unchanged (estimates are
+      per feature, so muting a feature never changes another's weight).
+    - ``collapse_identical``: see ``_collapse_identical``.
     """
     eps = config.eps
+    kappa = config.shrinkage_kappa
     incl_sum: dict[str, float] = {}
     base_sum: dict[str, float] = {}
     support: dict[str, int] = {}
+    # Carrier lists (estimation-set indices, ascending) for collapse_identical.
+    carriers: dict[str, list[int]] | None = {} if config.collapse_identical else None
+    incl_total = base_total = 0.0
+    n_cards = 0
 
     for card in scoring_cards:
+        if config.exclude_basics_from_estimation and _is_basic_land(card):
+            continue
         incl = card.get("edhrec_inclusion", 0.0) or 0.0
         syn = card.get("edhrec_synergy", 0.0) or 0.0
         forced = card.get("forced_inclusion")
         incl_c = max(forced if forced is not None else incl, eps)
         base_c = max(incl - syn, eps)  # baseline inclusion for this card's color pool
+        incl_total += incl_c
+        base_total += base_c
+        index = n_cards
+        n_cards += 1
         for feat in raw_features(
             card, level=level, include_types=include_types, config=config
         ):
             incl_sum[feat] = incl_sum.get(feat, 0.0) + incl_c
             base_sum[feat] = base_sum.get(feat, 0.0) + base_c
             support[feat] = support.get(feat, 0) + 1
+            if carriers is not None:
+                carriers.setdefault(feat, []).append(index)
 
+    i_bar = incl_total / n_cards if n_cards else 0.0
+    b_bar = base_total / n_cards if n_cards else 0.0
     stats: list[dict] = []
     for feat, n in support.items():
         if n < config.min_support:
             continue
-        p_x = incl_sum[feat] / n  # P_X(f): average inclusion among X's decks
-        p_b = base_sum[feat] / n  # P_B(f): average inclusion in the color baseline
+        if kappa:
+            p_x = (incl_sum[feat] + kappa * i_bar) / (n + kappa)
+            p_b = (base_sum[feat] + kappa * b_bar) / (n + kappa)
+        else:
+            p_x = incl_sum[feat] / n  # P_X(f): average inclusion among X's decks
+            p_b = base_sum[feat] / n  # P_B(f): average inclusion in the color baseline
         lift = log(p_x / p_b)
         kind, _, name = feat.partition(":")
         stats.append({
@@ -288,8 +340,49 @@ def _estimate_stats(
             "lift": lift,
             "weight": p_x * lift,
         })
+    if config.apply_denylist:
+        for row in stats:
+            rule = tag_policy.feature_rule(row["feature"])
+            row["denied"] = rule is not None
+            row["deny_category"] = rule.category if rule else ""
+            row["deny_reason"] = rule.reason if rule else ""
+    if carriers is not None:
+        stats = _collapse_identical(stats, carriers, config.apply_denylist)
     stats.sort(key=lambda s: s["weight"], reverse=True)
     return stats
+
+
+def _collapse_identical(
+    stats: list[dict], carriers: dict[str, list[int]], denylist: bool
+) -> list[dict]:
+    """
+    Merge weighted features whose carrier sets in the estimation set are
+    identical (paper section 7, "Collinear features"). Their sums run over the
+    same cards in the same order, so their estimates are bit-identical; the
+    group gets one row (``members``: every member, sorted) and one weight.
+
+    The row's ``feature`` (the group's id and Diagnostics name) is the first
+    non-denied member in sorted order, else the first member. With the denylist
+    the group row is ``denied`` only when every member is; ``denied_members``
+    lists the denied ones (a group contributes for a card carrying at least
+    one active member, PRD 6.1).
+    """
+    groups: dict[tuple[int, ...], list[dict]] = {}
+    for row in stats:
+        groups.setdefault(tuple(carriers[row["feature"]]), []).append(row)
+    out = []
+    for rows in groups.values():
+        by_feature = {r["feature"]: r for r in rows}
+        members = sorted(by_feature)
+        denied = [m for m in members if denylist and by_feature[m]["denied"]]
+        active = [m for m in members if m not in denied]
+        rep = active[0] if active else members[0]
+        row = dict(by_feature[rep])
+        row["members"] = members
+        if denylist:
+            row["denied_members"] = denied
+        out.append(row)
+    return out
 
 
 class FeatureModel:
@@ -298,9 +391,16 @@ class FeatureModel:
 
     Owns everything a caller needs to score: the Diagnostics rows (``stats``,
     weight-descending), the read-only ``weights`` mapping, the default-muted
-    feature set (``default_inactive``; empty until WP-2b's denylist), and the
-    canonical-feature / scoring / breakdown operations. ``inactive`` arguments
-    default (``None``) to ``default_inactive``; pass a frozenset to override.
+    feature set (``default_inactive``: the denied features under
+    ``apply_denylist``, else empty), and the canonical-feature / scoring /
+    breakdown operations. ``inactive`` arguments default (``None``) to
+    ``default_inactive``; pass a frozenset to override.
+
+    Feature ids in ``weights``, ``default_inactive`` and every ``inactive`` set
+    are always *raw* feature ids. With ``collapse_identical`` each member of a
+    group maps to the group's weight in ``weights`` (so any member id is a valid
+    mute / allow id), mutes act per member, and a group counts once for a card
+    carrying at least one active member. ``group_members`` exposes the grouping.
 
     Build with ``build_model``; do not construct directly.
     """
@@ -312,6 +412,9 @@ class FeatureModel:
         "stats",
         "weights",
         "default_inactive",
+        "_group",
+        "_members",
+        "_sqrt",
     )
 
     def __init__(
@@ -327,12 +430,22 @@ class FeatureModel:
         set_(self, "level", level)
         set_(self, "include_types", include_types)
         set_(self, "stats", tuple(dict(s) for s in stats))
-        set_(
-            self,
-            "weights",
-            MappingProxyType({s["feature"]: s["weight"] for s in stats}),
-        )
+        weights = {s["feature"]: s["weight"] for s in stats}
+        group: dict[str, str] | None = None
+        members: dict[str, tuple[str, ...]] = {}
+        if config.collapse_identical:
+            group = {}
+            for s in stats:
+                ids = tuple(s.get("members") or (s["feature"],))
+                for m in ids:
+                    weights[m] = s["weight"]
+                    group[m] = s["feature"]
+                    members[m] = ids
+        set_(self, "weights", MappingProxyType(weights))
         set_(self, "default_inactive", frozenset(default_inactive))
+        set_(self, "_group", group)
+        set_(self, "_members", members)
+        set_(self, "_sqrt", config.length_norm == "sqrt")
 
     def __setattr__(self, name, value):
         raise AttributeError("FeatureModel is immutable")
@@ -343,18 +456,24 @@ class FeatureModel:
     def __repr__(self) -> str:
         return (
             f"FeatureModel(level={self.level!r}, include_types={self.include_types}, "
-            f"features={len(self.weights)}, config={self.config!r})"
+            f"features={len(self.stats)}, config={self.config!r})"
         )
 
     def _inactive(self, inactive: frozenset[str] | None) -> frozenset[str]:
         return self.default_inactive if inactive is None else inactive
 
+    def group_members(self, feature: str) -> tuple[str, ...]:
+        """Every member of ``feature``'s identical-carrier group (sorted), or
+        ``(feature,)`` when features are not collapsed or it stands alone."""
+        return self._members.get(feature, (feature,))
+
     def canonical(self, raw: Iterable[str]) -> tuple[str, ...]:
         """
         The model's canonical form of a card's raw features: the ones this model
         has a weight for, in input order. Independent of any inactive set, so it
-        can be cached per candidate and re-scored under any mutes. (WP-2b's
-        ``collapse_identical`` maps grouped features to one id here.)
+        can be cached per candidate and re-scored under any mutes. Collapsed
+        groups keep their member ids here (mutes act per member); the group is
+        counted once at scoring time.
         """
         weights = self.weights
         return tuple(f for f in raw if f in weights)
@@ -365,16 +484,50 @@ class FeatureModel:
         inactive: frozenset[str] | None = None,
         top_n: int | None = None,
     ) -> list[tuple[str, float]]:
-        """``(feature, weight)`` contributions of the active weighted features in
-        ``feats``, sorted by absolute weight descending; ``top_n`` truncates."""
-        return _contributions(feats, self.weights, self._inactive(inactive), top_n)
+        """
+        ``(feature, weight)`` contributions of the active weighted features in
+        ``feats``, sorted by absolute weight descending; ``top_n`` truncates.
+
+        With ``collapse_identical`` there is one entry per group the card
+        carries an active member of, named by the group id when the card
+        carries it active, else by the first active member it carries (never by
+        a feature the card lacks). Weights are the raw group weights: under
+        ``length_norm="sqrt"`` they sum to ``score * sqrt(len(breakdown))``.
+        """
+        inactive = self._inactive(inactive)
+        group = self._group
+        if group is None:
+            return _contributions(feats, self.weights, inactive, top_n)
+        weights = self.weights
+        slot: dict[str, int] = {}
+        contribs: list[tuple[str, float]] = []
+        for f in feats:
+            if f not in weights or f in inactive:
+                continue
+            rep = group.get(f, f)
+            i = slot.get(rep)
+            if i is None:
+                slot[rep] = len(contribs)
+                contribs.append((f, weights[f]))
+            elif f == rep:
+                contribs[i] = (f, weights[f])
+        contribs.sort(key=lambda c: abs(c[1]), reverse=True)
+        return contribs[:top_n] if top_n else contribs
 
     def score_features(
         self, feats: Iterable[str], inactive: frozenset[str] | None = None
     ) -> float:
-        """Sum of the active weights among ``feats`` (summed in breakdown order,
-        identical to the legacy ``score_card``)."""
-        return sum(w for _, w in self.breakdown_features(feats, inactive))
+        """
+        Sum of the active (group) weights among ``feats``, summed in breakdown
+        order (identical to the legacy ``score_card`` under the default
+        config); divided by ``sqrt(k)``, ``k`` = number of contributions, under
+        ``length_norm="sqrt"`` (0 when nothing contributes).
+        """
+        contribs = self.breakdown_features(feats, inactive)
+        total = sum(w for _, w in contribs)
+        if self._sqrt and contribs:
+            total /= sqrt(len(contribs))
+        return total
 
     def score(self, card: dict, inactive: frozenset[str] | None = None) -> float:
         """Score one card dict (raw features at the model's level / types)."""
@@ -398,10 +551,23 @@ def build_model(
     recommendations, optionally deck-tilted via ``forced_inclusion``). With
     ``DEFAULT_CONFIG`` the weights and scores equal the legacy
     ``compute_feature_weights`` / ``score_card`` exactly. Pure.
+
+    Under ``apply_denylist`` the default-inactive set is every weighted
+    feature ``tag_policy`` denies (each member of a collapsed group on its
+    own), so the pipeline's ``(default_inactive - allow) | mute`` re-enables
+    them one by one.
     """
-    _require_implemented(config)
+    _validate(config)
     stats = _estimate_stats(scoring_cards, level, include_types, config)
-    return FeatureModel(config, level, include_types, stats)
+    inactive: frozenset[str] = frozenset()
+    if config.apply_denylist:
+        inactive = frozenset(
+            m
+            for s in stats
+            for m in (s.get("members") or (s["feature"],))
+            if tag_policy.feature_rule(m) is not None
+        )
+    return FeatureModel(config, level, include_types, stats, inactive)
 
 
 def compute_feature_weights(

@@ -6,6 +6,8 @@ Scoring gate CLI (M1 WP-2a): paired leave-one-out comparison of a candidate
     python -m tools.eval_scoring --candidate apply_denylist=true,collapse_identical=1
     python -m tools.eval_scoring --candidate ref_length_norm=sqrt   # harness reference
     python -m tools.eval_scoring --baseline-report --paper paper-loo.json
+    python -m tools.eval_scoring --baseline apply_denylist=true --candidate default \
+        --extra-deny structure      # borderline tag family, evaluation only
 
 A candidate is the baseline config (default: the current
 ``analysis.DEFAULT_CONFIG``) plus the given ``ScoringConfig`` overrides. Both are
@@ -38,7 +40,7 @@ from dataclasses import fields
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from services import analysis, bulk
+from services import analysis, bulk, tag_policy
 from tools import loo
 
 RESULTS_DIR = Path(__file__).resolve().parent / "eval_results"
@@ -263,9 +265,42 @@ def compact_run(run: dict) -> dict:
     return run
 
 
-def report_name(spec: loo.EvalSpec, day: str) -> str:
-    slug = spec.label().replace("=", "-").replace(",", "_")
-    return f"{day}-{slug}.json"
+# Short aliases for report file names that would exceed Windows' 260-character
+# path limit (MAX_PATH) with the full field names.
+_SHORT_NAMES = {
+    "apply_denylist": "deny",
+    "inherit_functional_parents": "inherit",
+    "exclude_basics_from_estimation": "nobasics",
+    "collapse_identical": "collapse",
+    "length_norm": "norm",
+    "shrinkage_kappa": "kappa",
+    "min_support": "minsup",
+    "ref_length_norm": "refnorm",
+}
+MAX_REPORT_PATH = 240
+
+
+def _short_label(label: str) -> str:
+    parts = []
+    for item in label.split(","):
+        key, _, value = item.partition("=")
+        alias = _SHORT_NAMES.get(key, key)
+        parts.append(alias if value == "true" else f"{alias}-{value}")
+    return "_".join(parts)
+
+
+def report_name(spec: loo.EvalSpec, day: str, extra_deny=(),
+                directory: Path = RESULTS_DIR) -> str:
+    """``<day>-<candidate label>.json``; when that path would be longer than
+    ``MAX_REPORT_PATH`` characters, the label uses ``_SHORT_NAMES`` aliases
+    (``deny_inherit_nobasics_collapse_norm-sqrt_kappa-2.0``). The report itself
+    always carries the full spec."""
+    label = spec.label()
+    suffix = "_extra-deny-" + "+".join(extra_deny) if extra_deny else ""
+    name = f"{day}-{label.replace('=', '-').replace(',', '_')}{suffix}.json"
+    if len(str(Path(directory) / name)) > MAX_REPORT_PATH:
+        name = f"{day}-{_short_label(label)}{suffix}.json"
+    return name
 
 
 _FLAT_ARRAY = re.compile(r"\[([^\[\]{}]*)\]")
@@ -318,7 +353,12 @@ def flags_without_passing_report(directory: Path = RESULTS_DIR) -> list[str]:
     }
     if not flipped:
         return []
-    reports = [r for _, r in load_reports(directory) if r.get("kind") == "candidate"]
+    # A borderline-family experiment (--extra-deny) is not evidence for a flag.
+    reports = [
+        r for _, r in load_reports(directory)
+        if r.get("kind") == "candidate"
+        and not r["specs"]["candidate"].get("extra_deny")
+    ]
     return [
         name
         for name, value in flipped.items()
@@ -399,7 +439,47 @@ def build_parser() -> argparse.ArgumentParser:
                    help="date used in the report file name")
     p.add_argument("--full", action="store_true",
                    help="full recomputation instead of the incremental path")
+    p.add_argument(
+        "--extra-deny", metavar="FAMILIES", default="",
+        help="evaluation only: also deny these comma-separated "
+             "tag_policy.BORDERLINE_FAMILIES for the candidate (which needs "
+             f"apply_denylist); one of {', '.join(tag_policy.BORDERLINE_FAMILIES)}",
+    )
     return p
+
+
+def _extra_deny(text: str) -> list[str]:
+    families = [f.strip() for f in (text or "").split(",") if f.strip()]
+    unknown = [f for f in families if f not in tag_policy.BORDERLINE_FAMILIES]
+    if unknown:
+        raise ValueError(
+            f"unknown --extra-deny family {', '.join(unknown)}; valid: "
+            f"{', '.join(tag_policy.BORDERLINE_FAMILIES)}"
+        )
+    return families
+
+
+def evaluate_with_extra_deny(specs: dict[str, loo.EvalSpec], families: list[str],
+                             holdouts, slugs=loo.PANEL,
+                             incremental: bool = True) -> dict[str, dict]:
+    """
+    Like ``evaluate``, but the candidate runs with the borderline ``families``
+    denied in addition to ``tag_policy.DENY_RULES`` (``tag_policy.extra_rules``)
+    while the baseline runs without them. The two runs use the same data in one
+    process, so the comparison stays paired.
+    """
+    base = evaluate({BASELINE_NAME: specs[BASELINE_NAME]}, holdouts, slugs,
+                    incremental)
+    rules = [r for f in families for r in tag_policy.BORDERLINE_FAMILIES[f]]
+    with tag_policy.extra_rules(rules):
+        cand = evaluate({CANDIDATE_NAME: specs[CANDIDATE_NAME]}, holdouts, slugs,
+                        incremental)
+    for h, run in base.items():
+        entry = cand[h]["configs"][CANDIDATE_NAME]
+        entry["spec"]["extra_deny"] = list(families)
+        entry["spec"]["label"] += " + extra_deny=" + "+".join(families)
+        run["configs"][CANDIDATE_NAME] = entry
+    return base
 
 
 def main(argv=None) -> int:
@@ -411,6 +491,9 @@ def main(argv=None) -> int:
         return 2
     try:
         baseline = _baseline_spec(args.baseline)
+        families = _extra_deny(args.extra_deny)
+        if families and args.baseline_report:
+            raise ValueError("--extra-deny needs --candidate")
         if args.baseline_report:
             specs = {BASELINE_NAME: baseline,
                      REF_SQRT_NAME: loo.EvalSpec(baseline.config, "sqrt")}
@@ -423,6 +506,8 @@ def main(argv=None) -> int:
             # not implement yet; both calls raise NotImplementedError for it.
             analysis.raw_features({}, config=spec.config)
             analysis.build_model([], config=spec.config)
+        if families and not specs[CANDIDATE_NAME].config.apply_denylist:
+            raise ValueError("--extra-deny needs a candidate with apply_denylist=true")
         paper = None
         if args.paper:
             with open(args.paper, encoding="utf-8-sig") as fh:  # BOM-tolerant
@@ -440,7 +525,11 @@ def main(argv=None) -> int:
     print(f"bulk as_of {store['as_of']}; panel {', '.join(args.slugs)}")
     for name, spec in specs.items():
         print(f"  {name}: {spec.label()}")
-    runs = evaluate(specs, holdouts, slugs=args.slugs, incremental=not args.full)
+    if families:
+        runs = evaluate_with_extra_deny(specs, families, holdouts, slugs=args.slugs,
+                                        incremental=not args.full)
+    else:
+        runs = evaluate(specs, holdouts, slugs=args.slugs, incremental=not args.full)
 
     second = CANDIDATE_NAME if CANDIDATE_NAME in specs else REF_SQRT_NAME
     gates = {}
@@ -457,6 +546,8 @@ def main(argv=None) -> int:
         "baseline" if args.baseline_report else "candidate", store, runs, started
     )
     report["specs"] = {n: s.describe() for n, s in specs.items()}
+    if families:
+        report["specs"][CANDIDATE_NAME]["extra_deny"] = families
     report["gate_holdout"] = args.gate_holdout
     report["gate"] = gates
     if paper is not None:
@@ -474,7 +565,8 @@ def main(argv=None) -> int:
         elif args.baseline_report:
             path = RESULTS_DIR / f"baseline-{args.date}.json"
         else:
-            path = RESULTS_DIR / report_name(specs[CANDIDATE_NAME], args.date)
+            path = RESULTS_DIR / report_name(specs[CANDIDATE_NAME], args.date,
+                                             families)
         print(f"\nreport written to {write_report(report, path)}")
     print(f"runtime {report['runtime_seconds']['total']} s")
 
