@@ -1,0 +1,30 @@
+{% from "_card.html" import slept_on_card %}
+{% if overall_pool is defined %}
+  {# Legacy (LEGACY_CLIENT_FILTERS): unfiltered 100-card pools; filters.js filters in the browser. #}
+  <h3>Top 10</h3>
+  <div class="card-grid slept-on-grid" id="slept-on-grid" data-fixed-n="{{ top_overall_n }}">
+    {% for card in overall_pool %}{{ slept_on_card(card) }}{% endfor %}
+  </div>
+  {% for sec in type_sections %}
+  <h3>{{ sec.label }}</h3>
+  <div class="card-grid slept-on-grid" data-type="{{ sec.type }}">
+    {% for card in sec.cards %}{{ slept_on_card(card) }}{% endfor %}
+  </div>
+  {% endfor %}
+{% else %}
+  {# Server-selected (pipeline.build_panel): every grid already holds min(N, qualifying) cards; empty sections are omitted. #}
+  {% if slept_on.top %}
+  <h3>Top {{ slept_on.top_n }}</h3>
+  <div class="card-grid slept-on-grid" id="slept-on-grid" data-fixed-n="{{ slept_on.top_n }}" data-qualifying="{{ slept_on.qualifying }}">
+    {% for card in slept_on.top %}{{ slept_on_card(card) }}{% endfor %}
+  </div>
+  {% else %}
+  <p class="empty-note">No cards match the current filters.</p>
+  {% endif %}
+  {% for sec in slept_on.sections %}
+  <h3>{{ sec.label }}</h3>
+  <div class="card-grid slept-on-grid" data-type="{{ sec.type }}" data-qualifying="{{ sec.qualifying }}">
+    {% for card in sec.cards %}{{ slept_on_card(card) }}{% endfor %}
+  </div>
+  {% endfor %}
+{% endif %}

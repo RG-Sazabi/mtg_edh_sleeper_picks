@@ -1,10 +1,12 @@
 import logging
 import re
+import time
 import unicodedata
 
 import requests
 
 from .analysis import normalize_name
+from .ttl_cache import TTLCache
 
 EDHREC_JSON_BASE = "https://json.edhrec.com/pages/commanders"
 HEADERS = {"User-Agent": "mtg-edh-sleeper-picks/1.0 (personal project)"}
@@ -141,6 +143,8 @@ def _fetch_json_dict(url: str) -> tuple[dict | None, str | None]:
     extractors like ``available_tags_from_data`` can read it from the single
     ``get_commander_data`` payload.
     """
+    # One line per real request, so the server log shows cache misses only.
+    logger.info("EDHRec GET %s", url)
     try:
         resp = requests.get(url, headers=HEADERS, timeout=10)
     except requests.RequestException as e:
@@ -162,8 +166,51 @@ def _fetch_json_dict(url: str) -> tuple[dict | None, str | None]:
         return None, FETCH_NOT_FOUND
 
 
+# Page payload cache (Milestone 1, WP-1): keyed by URL. A page is kept 12 h, a
+# not-found answer 10 min (so a typo'd slug or a reversed pairing isn't re-asked
+# on every request), a network failure never. Cached payloads are shared and must
+# never be mutated: fetch_commander_scope hands out a shallow copy, and the
+# parsers below (cards_from_data etc.) build fresh card dicts.
+PAGE_TTL_SECONDS = 12 * 60 * 60
+NOT_FOUND_TTL_SECONDS = 10 * 60
+PAGE_CACHE_SIZE = 32
+_page_cache = TTLCache(maxsize=PAGE_CACHE_SIZE)
+
+
+def _entry_ttl(entry: tuple) -> float:
+    _, err, _ = entry
+    if err is None:
+        return PAGE_TTL_SECONDS
+    if err == FETCH_NOT_FOUND:
+        return NOT_FOUND_TTL_SECONDS
+    return 0  # network errors: do not store
+
+
+def _fetch_cached(url: str, refresh: bool = False) -> tuple:
+    """``(data, error_kind, fetched_at)`` for a page URL, served from the cache
+    when possible. ``refresh`` drops the cached entry first. ``data`` is the
+    shared cached payload: callers must not mutate it."""
+    if refresh:
+        _page_cache.invalidate(url)
+
+    def build():
+        data, err = _fetch_json_dict(url)
+        return data, err, time.time()
+
+    return _page_cache.get_or_build(url, build, ttl=_entry_ttl)
+
+
+def clear_cache() -> None:
+    """Forget every cached EDHRec page (tests; never needed in normal use)."""
+    _page_cache.invalidate()
+
+
 def fetch_commander_scope(
-    slug: str, tag: str = "", budget: str = "", bracket: str = ""
+    slug: str,
+    tag: str = "",
+    budget: str = "",
+    bracket: str = "",
+    refresh: bool = False,
 ) -> tuple[dict | None, str | None]:
     """
     Fetch the EDHRec page ``container.json_dict`` for a commander scope. Returns
@@ -178,6 +225,12 @@ def fetch_commander_scope(
     unsupported combo degrades gracefully instead of failing. The scope actually
     served is recorded on the data as ``served_scope`` ``{"theme", "budget"}``
     so callers can tell the user about a fallback (``scope_fallback_warning``).
+
+    Pages are served from an in-process cache (see ``_fetch_cached``); ``refresh``
+    refetches every URL this call tries. The returned dict is a shallow copy of
+    the cached payload carrying ``served_scope`` and ``fetched_at`` (epoch
+    seconds of the underlying fetch; stable while the page stays cached), so the
+    cache itself is never mutated. Treat its nested lists as read-only.
     """
     theme = tag or bracket
     # Candidate (theme, budget) tuples, most- to least-specific.
@@ -189,9 +242,11 @@ def fetch_commander_scope(
     attempts.append(("", ""))  # base, last resort
     error = FETCH_NOT_FOUND
     for th, bg in dict.fromkeys(attempts):  # dedupe, preserve order
-        data, err = _fetch_json_dict(_scope_url(slug, th, bg))
-        if data:
+        cached, err, fetched_at = _fetch_cached(_scope_url(slug, th, bg), refresh)
+        if cached:
+            data = dict(cached)
             data["served_scope"] = {"theme": th, "budget": bg}
+            data["fetched_at"] = fetched_at
             return data, None
         if err == FETCH_NETWORK:
             error = FETCH_NETWORK
@@ -199,10 +254,16 @@ def fetch_commander_scope(
 
 
 def get_commander_data(
-    slug: str, tag: str = "", budget: str = "", bracket: str = ""
+    slug: str,
+    tag: str = "",
+    budget: str = "",
+    bracket: str = "",
+    refresh: bool = False,
 ) -> dict | None:
     """``fetch_commander_scope`` without the error kind: data or ``None``."""
-    return fetch_commander_scope(slug, tag=tag, budget=budget, bracket=bracket)[0]
+    return fetch_commander_scope(
+        slug, tag=tag, budget=budget, bracket=bracket, refresh=refresh
+    )[0]
 
 
 def served_scope(data: dict | None) -> tuple[str, str]:
