@@ -61,6 +61,20 @@ MAX_FEATURE_IDS = 200  # per mute / allow list
 MAX_FEATURE_ID_LEN = 200
 CONTRIB_TOP_N = 5  # contributors carried on each rendered card (tooltip)
 
+# How a tile words its Fit (WP-4; the customer has not chosen yet, PRD Q1). One
+# switch, stamped on every rendered card dict as ``fit_display`` and read by
+# templates/_stats.html ``fit_line`` (and by the page as ``fit_display``):
+#   "percentile"      "Fit 99.7" (one decimal from 99 up), pool rank on hover
+#   "rank"            "#74 of 24,419", percentile on hover
+#   "vs_recommended"  "Fits better than 94% of EDHRec's list" (share of the
+#                     commander's recommended cards scoring strictly lower)
+FIT_DISPLAY_OPTIONS = ("percentile", "rank", "vs_recommended")
+FIT_DISPLAY = "vs_recommended"
+
+# Below this many decks the header flags the EDHRec page as a small sample
+# (PRD WP-4; placeholder threshold, PRD section 11).
+SMALL_SAMPLE_DECKS = 500
+
 _TRUE = {"1", "true", "on", "yes"}
 _FALSE = {"0", "false", "off", "no"}
 
@@ -295,12 +309,14 @@ class Ranking:
 
     ``scores[i]`` is candidate ``i``'s score; ``order`` lists candidate indices
     best first (score descending, ties in pool order, i.e. EDHRec rank — the
-    same order the legacy ``score_cards`` produced).
+    same order the legacy ``score_cards`` produced). ``rec_scores`` are the
+    scores of the commander's EDHRec-recommended (scoring) cards under the same
+    model and inactive set, for ``vs_rec`` (WP-4).
     """
 
-    __slots__ = ("inactive", "scores", "order", "_ascending")
+    __slots__ = ("inactive", "scores", "order", "_ascending", "_rec_ascending")
 
-    def __init__(self, scores, inactive: frozenset[str]):
+    def __init__(self, scores, inactive: frozenset[str], rec_scores=()):
         self.inactive = inactive
         # Compact arrays (about 0.4 MB for 32k candidates instead of ~2.5 MB of
         # boxed floats and ints); values are identical doubles.
@@ -310,6 +326,7 @@ class Ranking:
             "l", sorted(range(len(scores)), key=self.scores.__getitem__, reverse=True)
         )
         self._ascending = array("d", sorted(self.scores))
+        self._rec_ascending = array("d", sorted(rec_scores))
 
     def __len__(self) -> int:
         return len(self.scores)
@@ -333,6 +350,21 @@ class Ranking:
         lower = bisect_left(self._ascending, score)
         upper = bisect_right(self._ascending, score)
         return 100.0 * (lower + 0.5 * (upper - lower)) / n, n - upper + 1
+
+    def vs_rec(self, score: float, is_rec: bool = False) -> float | None:
+        """
+        Share (0-100) of the commander's EDHRec-recommended cards scoring
+        strictly lower than ``score`` (Fit option C, WP-4). A recommended card
+        (``is_rec``) is compared with the *other* recommended cards, so the
+        denominator drops by one. ``None`` when there is nothing to compare
+        with. Like ``fit_of``, a pure function of the score (plus membership),
+        so one card reads the same on every tab.
+        """
+        n = len(self._rec_ascending) - (1 if is_rec else 0)
+        if n <= 0:
+            return None
+        lower = bisect_left(self._rec_ascending, score)
+        return 100.0 * min(lower, n) / n
 
 
 @dataclass(frozen=True)
@@ -366,20 +398,28 @@ class ScoredPool:
         "candidates",
         "raw",
         "feats",
+        "rec_keys",
+        "rec_feats",
         "default_ranking",
         "build_ms",
         "_rankings",
     )
 
-    def __init__(self, key, model, candidates, raw, feats, build_ms=0.0):
+    def __init__(self, key, model, candidates, raw, feats, build_ms=0.0, rec=None):
         self.key = key
         self.model = model
         self.candidates = candidates
         self.raw = raw
         self.feats = feats
+        # The commander's recommended (scoring) cards, ``{normalised name:
+        # canonical features}``, so every ranking can place a score against
+        # them (Fit option C).
+        rec = rec or {}
+        self.rec_keys = frozenset(rec)
+        self.rec_feats = tuple(rec.values())
         default = model.default_inactive
         scores = [model.score_features(f, default) for f in feats]
-        self.default_ranking = Ranking(scores, default)
+        self.default_ranking = Ranking(scores, default, self._rec_scores(default))
         self.build_ms = build_ms
         self._rankings = TTLCache(maxsize=RANKINGS_PER_POOL)
 
@@ -401,6 +441,10 @@ class ScoredPool:
             return self.default_ranking
         return self._rankings.get_or_build(inactive, lambda: self._rank(inactive))
 
+    def _rec_scores(self, inactive: frozenset[str]) -> list[float]:
+        score = self.model.score_features
+        return [score(f, inactive) for f in self.rec_feats]
+
     def _rank(self, inactive: frozenset[str]) -> Ranking:
         # Only candidates carrying a feature whose state differs from the
         # default set need re-scoring; the rest keep their default score, which
@@ -412,7 +456,7 @@ class ScoredPool:
             base[i] if changed.isdisjoint(f) else score(f, inactive)
             for i, f in enumerate(self.feats)
         ]
-        return Ranking(scores, inactive)
+        return Ranking(scores, inactive, self._rec_scores(inactive))
 
 
 def _raw_feature_table(level: str, include_types: bool, config) -> dict:
@@ -477,7 +521,18 @@ def _build_pool(
         canonical = model.canonical(raw)
         # Share the raw tuple when nothing was dropped (same order, same values).
         feats.append(raw if len(canonical) == len(raw) else canonical)
-    pool = ScoredPool(key, model, tuple(candidates), tuple(raws), tuple(feats))
+    rec: dict[str, tuple] = {}
+    for card in scoring_cards:
+        norm = analysis.normalize_name(card["name"])
+        if norm in rec or norm in exclude_names:
+            continue
+        raw = analysis.raw_features(
+            card, level=key.level, include_types=key.include_types, config=key.config
+        )
+        rec[norm] = model.canonical(raw)
+    pool = ScoredPool(
+        key, model, tuple(candidates), tuple(raws), tuple(feats), rec=rec
+    )
     pool.build_ms = (time.perf_counter() - started) * 1000
     logger.info(
         "scored pool built for %s: %d candidates in %.0f ms",
@@ -540,20 +595,27 @@ class Resolved:
     # ---- per-card decoration ------------------------------------------------
 
     def _decorate(self, card: dict, feats: tuple, score: float) -> dict:
-        """Add the WP-1 fields shared by every rendered card dict."""
+        """Add the fields shared by every rendered card dict: WP-1's Fit and
+        flags, and WP-4's display context (Fit against the recommended list,
+        pool size, feature count, the Fit wording switch, EDHRec deck counts
+        and the page's inclusion floor)."""
+        norm = analysis.normalize_name(card["name"])
         fit_pct, fit_rank = self.ranking.fit_of(score)
-        card["edhrec_has_data"] = (
-            analysis.normalize_name(card["name"]) in self.incl_index
-        )
+        hit = self.incl_index.get(norm)
+        card["edhrec_has_data"] = hit is not None
+        card["edhrec_num_decks"] = hit.get("num_decks") if hit else None
+        card["edhrec_potential_decks"] = hit.get("potential_decks") if hit else None
+        card["edhrec_inclusion_floor"] = self.inclusion_floor
         card["price_unknown"] = card.get("price_usd") is None
         card["fit_pct"] = fit_pct
         card["fit_rank"] = fit_rank
-        card["contrib"] = [
-            [f, w]
-            for f, w in self.model.breakdown_features(
-                feats, self.inactive, top_n=CONTRIB_TOP_N
-            )
-        ]
+        card["fit_pool"] = len(self.ranking)
+        card["fit_vs_rec"] = self.ranking.vs_rec(score, norm in self.pool.rec_keys)
+        card["fit_display"] = FIT_DISPLAY
+        # Every active weighted feature, so the tooltip can say "top 5 of N".
+        breakdown = self.model.breakdown_features(feats, self.inactive)
+        card["feature_count"] = len(breakdown)
+        card["contrib"] = [[f, w] for f, w in breakdown[:CONTRIB_TOP_N]]
         card["sections"] = analysis.sections_for(card)
         return card
 
@@ -675,6 +737,7 @@ def resolve(
     if not edhrec_cards:
         return ViewError(404, f"No card data found for '{slug}'.")
     incl_index = edhrec.inclusion_index_from_data(display_data)
+    inclusion_floor = edhrec.inclusion_floor_from_data(display_data)
     available_tags = edhrec.available_tags_from_data(display_data)
     featured = edhrec.featured_sections_from_data(display_data)
     featured_cards = [c for sec in featured for c in sec["cards"]]
@@ -753,6 +816,7 @@ def resolve(
         featured=featured,
         available_tags=available_tags,
         incl_index=incl_index,
+        inclusion_floor=inclusion_floor,
         edhrec_names=edhrec_names,
         deck_names=deck_names,
         deck=deck,
@@ -828,8 +892,42 @@ class CommanderView:
             "slept_on": r.slept_on(),
             "selection": r.sel.as_dict(),
             "view_query": view.query(),
+            "sample": sample_context(r),
+            "commander_key": r.info.get("slug") or edhrec.slugify(view.slug),
+            "fit_display": FIT_DISPLAY,
         }
         return ctx
+
+
+def sample_context(r: Resolved) -> dict:
+    """
+    How much data stands behind the displayed EDHRec page (WP-4).
+
+    ``num_decks`` is the commander card's ``num_decks``: the page total, the
+    number EDHRec's own commander header shows (per-card ``potential_decks``
+    is smaller for cards newer than some of the decks). ``inclusion_floor`` is
+    the lowest inclusion EDHRec lists on the page (``edhrec.
+    inclusion_floor_from_data``); ``small`` is true below
+    ``SMALL_SAMPLE_DECKS``.
+    """
+    num_decks = r.info.get("num_decks")
+    return {
+        "num_decks": num_decks,
+        "inclusion_floor": r.inclusion_floor,
+        "small": num_decks is not None and num_decks < SMALL_SAMPLE_DECKS,
+    }
+
+
+def _filtered_edhrec(r: Resolved) -> tuple[list, list]:
+    """``(featured, edhrec_cards)`` under the selection's Pauper + price
+    filter (PRD 5.4); featured rows the filter empties are dropped, and the
+    template's ``groupby`` drops emptied categories by itself."""
+    featured = []
+    for sec in r.featured:
+        cards = selection.filter_display_cards(sec["cards"], r.sel)
+        if cards:
+            featured.append({**sec, "cards": cards})
+    return featured, selection.filter_display_cards(r.edhrec_cards, r.sel)
 
 
 def build_commander_view(
@@ -884,12 +982,7 @@ def build_panel(
             qualifying=slept_on["qualifying"],
         )
     elif panel == "edhrec":
-        featured = []
-        for sec in resolved.featured:
-            cards = selection.filter_display_cards(sec["cards"], sel)
-            if cards:
-                featured.append({**sec, "cards": cards})
-        cards = selection.filter_display_cards(resolved.edhrec_cards, sel)
+        featured, cards = _filtered_edhrec(resolved)
         ctx.update(
             featured=featured,
             edhrec_cards=cards,

@@ -355,11 +355,61 @@ def commander_info_from_data(data: dict) -> dict | None:
     image_uris = card.get("image_uris") or []
     if image_uris and isinstance(image_uris[0], dict):
         image_uri = image_uris[0].get("normal", "")
+    # EDHRec's own slug for the page it served (one per commander or pairing,
+    # whatever ordering the request URL used) and the page's deck count.
+    slug = card.get("sanitized") or card.get("slug") or ""
+    if not slug:
+        url = str(card.get("url") or "")
+        slug = url.rsplit("/", 1)[-1] if url.startswith("/commanders/") else ""
+    slug = slugify(slug) if slug else slugify(name)
     return {
         "name": name,
         "color_identity": color_identity,
         "image_uri": image_uri,
+        "slug": slug,
+        "num_decks": _int_or_none(card.get("num_decks")),
     }
+
+
+def _int_or_none(value) -> int | None:
+    """Pure: a non-negative int count, or ``None`` when absent / unreadable."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number >= 0 else None
+
+
+# EDHRec publishes a card on a commander page only above a minimum inclusion.
+# Every type list stops at 5% (all five panel pages, Nov 2026); only the "New
+# Cards" list goes lower (newer cards have fewer potential decks), so it is left
+# out when the floor is read from a page.
+DEFAULT_INCLUSION_FLOOR = 0.05
+_FLOOR_EXEMPT_TAGS = {"newcards"}
+
+
+def inclusion_floor_from_data(data: dict | None) -> float:
+    """
+    Pure: the lowest inclusion EDHRec lists on this page outside "New Cards",
+    rounded down to a whole percent (e.g. 0.0501 -> 0.05). A card absent from
+    the page is (roughly) under this share of decks. ``DEFAULT_INCLUSION_FLOOR``
+    when the page has no usable card view.
+    """
+    lowest = None
+    for cardlist in (data or {}).get("cardlists", []):
+        if cardlist.get("tag") in _FLOOR_EXEMPT_TAGS:
+            continue
+        for cv in cardlist.get("cardviews", []):
+            if not cv.get("potential_decks"):
+                continue
+            inclusion = _inclusion_from_cardview(cv)
+            if inclusion > 0 and (lowest is None or inclusion < lowest):
+                lowest = inclusion
+    if lowest is None:
+        return DEFAULT_INCLUSION_FLOOR
+    return max(1, int(lowest * 100 + 1e-9)) / 100
 
 
 def contract_problems(data: dict, cards: list[dict]) -> list[str]:
@@ -440,13 +490,25 @@ def _inclusion_from_cardview(cv: dict) -> float:
     return (inclusion_count / potential) if potential else 0.0
 
 
+def _deck_counts(cv: dict) -> tuple[int | None, int | None]:
+    """Pure: ``(num_decks, potential_decks)`` of a cardview: the decks that run
+    the card and the decks that could (built since its release)."""
+    num = cv.get("num_decks")
+    if num is None:
+        num = cv.get("inclusion")  # pre-July-2026 field name
+    return _int_or_none(num), _int_or_none(cv.get("potential_decks"))
+
+
 def _card_from_cardview(cv: dict, category: str) -> dict:
     """Pure: build a per-card scoring dict from an EDHRec cardview."""
+    num_decks, potential_decks = _deck_counts(cv)
     return {
         "name": cv.get("name", ""),
         "edhrec_category": category,
         "edhrec_synergy": float(cv.get("synergy") or 0.0),
         "edhrec_inclusion": _inclusion_from_cardview(cv),
+        "edhrec_num_decks": num_decks,
+        "edhrec_potential_decks": potential_decks,
         "otags": [],
         "type_line": "",
         "price_usd": None,
@@ -546,9 +608,10 @@ def featured_sections_from_data(data: dict) -> list[dict]:
 
 def inclusion_index_from_data(data: dict) -> dict[str, dict]:
     """
-    Pure: ``{ normalize_name(name): {"inclusion": float, "synergy": float} }``
-    built from ALL cardlists (meta included) — the broadest inclusion source the
-    page offers. On duplicate names, the first non-zero inclusion seen wins.
+    Pure: ``{ normalize_name(name): {"inclusion": float, "synergy": float,
+    "num_decks": int | None, "potential_decks": int | None} }`` built from ALL
+    cardlists (meta included) — the broadest inclusion source the page offers.
+    On duplicate names, the first non-zero inclusion seen wins.
     """
     index: dict[str, dict] = {}
     if not data:
@@ -562,10 +625,14 @@ def inclusion_index_from_data(data: dict) -> dict[str, dict]:
             inclusion = _inclusion_from_cardview(cv)
             synergy = float(cv.get("synergy") or 0.0)
             existing = index.get(key)
-            if existing is None:
-                index[key] = {"inclusion": inclusion, "synergy": synergy}
-            elif not existing["inclusion"] and inclusion:
-                index[key] = {"inclusion": inclusion, "synergy": synergy}
+            if existing is None or (not existing["inclusion"] and inclusion):
+                num_decks, potential_decks = _deck_counts(cv)
+                index[key] = {
+                    "inclusion": inclusion,
+                    "synergy": synergy,
+                    "num_decks": num_decks,
+                    "potential_decks": potential_decks,
+                }
     return index
 
 
