@@ -5,7 +5,7 @@ import time
 
 from flask import Flask, render_template, request, redirect, url_for, jsonify
 
-from services import archidekt, bulk, edhrec, pipeline, scryfall
+from services import archidekt, bulk, card_detail, edhrec, pipeline, scryfall
 
 app = Flask(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -141,6 +141,38 @@ def commander_panel(slug, panel):
         "panel %s/%s: %d, built %d ms, total %.0f ms",
         slug,
         panel,
+        status,
+        ms,
+        (time.perf_counter() - started) * 1000,
+    )
+    return body, status, {"Cache-Control": "no-store"}
+
+
+@app.route("/commander/<slug>/card/<oracle_id>")
+def commander_card(slug, oracle_id):
+    # Card detail overlay (WP-5) as an HTML fragment: one card in the context of
+    # a commander view. Same view params as the page and panels, plus mute /
+    # allow, so the breakdown matches the tile. Unknown commander or card ->
+    # a small error fragment (data-error) with the status, never a 500.
+    started = time.perf_counter()
+    view, _ = pipeline.parse_view_params(slug, request.args)
+    sel = pipeline.parse_selection_params(request.args, _prefs())
+    resolved = pipeline.resolve(view, sel)
+    detail = None
+    if isinstance(resolved, pipeline.ViewError):
+        error, status = resolved.message, resolved.status
+    else:
+        detail = card_detail.build_detail(resolved, oracle_id)
+        error, status = ("", 200) if detail else ("Card not found.", 404)
+    ms = round((time.perf_counter() - started) * 1000)
+    if detail:
+        body = render_template("_card_detail.html", error="", ms=ms, **detail)
+    else:
+        body = render_template("_card_detail.html", error=error, ms=ms)
+    app.logger.info(
+        "card %s/%s: %d, built %d ms, total %.0f ms",
+        slug,
+        oracle_id,
         status,
         ms,
         (time.perf_counter() - started) * 1000,
