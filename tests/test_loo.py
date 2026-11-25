@@ -399,6 +399,32 @@ def test_cli_candidate_failing_gate_exits_1(cli_store, monkeypatch):
     assert code == 1
 
 
+def test_flipped_default_flags_have_passing_reports():
+    """PRD G3, on the committed reports: no DEFAULT_CONFIG flag without one."""
+    assert eval_scoring.flags_without_passing_report() == []
+    assert eval_scoring.latest_baseline() is not None
+
+
+def test_flag_report_check(tmp_path, monkeypatch):
+    flipped = analysis.ScoringConfig(collapse_identical=True)
+    monkeypatch.setattr(analysis, "DEFAULT_CONFIG", flipped)
+    assert eval_scoring.flags_without_passing_report(tmp_path) == [
+        "collapse_identical"
+    ]
+    report = {
+        "kind": "candidate", "gate_holdout": "card",
+        "specs": {"candidate": loo.EvalSpec(flipped).describe()},
+        "gate": {"card": {"passed": False}},
+    }
+    eval_scoring.write_report(report, tmp_path / "a.json")
+    assert eval_scoring.flags_without_passing_report(tmp_path) == [
+        "collapse_identical"
+    ]
+    report["gate"]["card"]["passed"] = True
+    eval_scoring.write_report(report, tmp_path / "b.json")
+    assert eval_scoring.flags_without_passing_report(tmp_path) == []
+
+
 def test_cross_check_against_paper_shaped_results(loaded_bulk):
     run = loo.run_panel({"baseline": loo.EvalSpec(), "ref_sqrt": SQRT},
                         slugs=("krenko-mob-boss",))

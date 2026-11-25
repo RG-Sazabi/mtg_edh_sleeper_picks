@@ -31,8 +31,10 @@ import argparse
 import copy
 import json
 import os
+import re
 import sys
 import time
+from dataclasses import fields
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -148,7 +150,7 @@ def cross_check(card_run: dict, paper: dict) -> dict:
             }
             rates = {
                 k: {"harness": round(res[k], 4), "paper": ref[k],
-                    "diff": round(res[k] - ref[k], 4)}
+                    "diff": round(res[k] - ref[k], 4) + 0.0}  # no "-0.0"
                 for k in _RATE_CELLS
             }
             recall_cells = ("hi_top1", "hi_top5", "top1", "top5")
@@ -266,12 +268,66 @@ def report_name(spec: loo.EvalSpec, day: str) -> str:
     return f"{day}-{slug}.json"
 
 
+_FLAT_ARRAY = re.compile(r"\[([^\[\]{}]*)\]")
+
+
 def write_report(report: dict, path: Path) -> Path:
+    """Indented JSON with every innermost array (per-card rows, lists of
+    lines) on one line, so a report stays readable and diffable. JSON strings
+    never contain raw newlines, so collapsing them is lossless."""
+    text = json.dumps(report, indent=1, ensure_ascii=False)
+    text = _FLAT_ARRAY.sub(
+        lambda m: "[" + re.sub(r"\n\s*", " ", m.group(1)).strip() + "]", text
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump(report, fh, indent=1, ensure_ascii=False)
-        fh.write("\n")
+        fh.write(text + "\n")
     return path
+
+
+def load_reports(directory: Path = RESULTS_DIR) -> list[tuple[str, dict]]:
+    """``(file name, report)`` for every committed JSON report, by file name."""
+    out = []
+    for path in sorted(directory.glob("*.json")):
+        with open(path, encoding="utf-8") as fh:
+            out.append((path.name, json.load(fh)))
+    return out
+
+
+def latest_baseline(directory: Path = RESULTS_DIR) -> dict | None:
+    """The most recent ``baseline-<date>.json`` report, or ``None``."""
+    paths = sorted(directory.glob("baseline-*.json"))
+    if not paths:
+        return None
+    with open(paths[-1], encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def flags_without_passing_report(directory: Path = RESULTS_DIR) -> list[str]:
+    """
+    PRD goal G3: every ``ScoringConfig`` field on which ``DEFAULT_CONFIG``
+    differs from ``ScoringConfig()`` needs a committed candidate report whose
+    candidate config has that value and whose gate (on its ``gate_holdout``)
+    passed. Returns the fields lacking one (``[]`` = compliant).
+    """
+    base, current = analysis.ScoringConfig(), analysis.DEFAULT_CONFIG
+    flipped = {
+        f.name: getattr(current, f.name)
+        for f in fields(analysis.ScoringConfig)
+        if getattr(current, f.name) != getattr(base, f.name)
+    }
+    if not flipped:
+        return []
+    reports = [r for _, r in load_reports(directory) if r.get("kind") == "candidate"]
+    return [
+        name
+        for name, value in flipped.items()
+        if not any(
+            r["specs"]["candidate"]["config"].get(name) == value
+            and r["gate"][r["gate_holdout"]]["passed"]
+            for r in reports
+        )
+    ]
 
 
 def _report_header(kind: str, store: dict, runs: dict, started: float) -> dict:
@@ -369,7 +425,7 @@ def main(argv=None) -> int:
             analysis.build_model([], config=spec.config)
         paper = None
         if args.paper:
-            with open(args.paper, encoding="utf-8") as fh:
+            with open(args.paper, encoding="utf-8-sig") as fh:  # BOM-tolerant
                 paper = json.load(fh)
         store = load_real_store()
     except NotImplementedError as e:

@@ -212,6 +212,15 @@ The Ur-Dragon or Krenko).
   the diff. A changed golden list is a behaviour change, not noise.
 - Manual smoke test: run `python app.py`, search for "Atraxa, Praetors' Voice",
   verify both sections render with data and the footer shows today's data date.
+- **Scoring gate** (no scoring default changes without it): `python -m
+  tools.eval_scoring --candidate length_norm=sqrt` (comma-separated
+  `ScoringConfig` overrides on top of the current `DEFAULT_CONFIG`) runs a paired
+  leave-one-out comparison on the panel (Vazi, Atraxa, The Ur-Dragon, Krenko;
+  EDHRec fixtures + real `cache/`, never downloaded) under the `card` and `cycle`
+  hold-outs, prints both verdicts (tolerance `GATE_TOLERANCE_CARDS = 3`, and
+  strict), writes `tools/eval_results/<date>-<candidate>.json` (commit it with the
+  flag flip) and exits 0/1. About two minutes. `pytest -m eval` re-checks
+  `DEFAULT_CONFIG` against the committed baseline. Harness: `tools/loo.py`.
 
 ---
 
