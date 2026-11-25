@@ -144,7 +144,8 @@
       {% for s in feature_stats %}
       {#- A row is one feature or a collapsed group (`members`: features with identical carriers). Mutes act per member on the server, so the checkbox carries every member; the row is on while any member is active. -#}
       {%- set mem = s.members or [s.feature] %}
-      {%- set dmem = s.denied_members if s.denied_members is defined else ([s.feature] if s.denied else []) %}
+      {#- A denied row has every member denied; otherwise only `denied_members` are. -#}
+      {%- set dmem = mem if s.denied else (s.denied_members or []) %}
       {%- set ns = namespace(on=false) %}
       {%- for m in mem %}{% if m not in selection.mute and (m not in dmem or m in selection.allow) %}{% set ns.on = true %}{% endif %}{% endfor %}
       {%- set off = not ns.on %}
