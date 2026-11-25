@@ -397,6 +397,38 @@ nav.tabs {
   color: #999;
 }
 
+/* ── Stat lines (templates/_stats.html, WP-4) ── */
+/* Fit is the primary number: brighter and a touch larger than the rest. */
+.card-info .stat-fit { font-size: 0.76rem; color: #f2c6cf; line-height: 1.25; }
+.card-info .stat-fit b { color: #ff8fa3; font-weight: 700; }
+.card-info .stat-fit .fit-label {
+  font-size: inherit;
+  color: #aac4e8;
+  font-weight: 600;
+}
+.card-info .stat-inclusion { line-height: 1.3; }
+.card-info .stat-inclusion.no-data { color: #b9a77a; }
+.card-info .stat small { font-size: 0.66rem; color: #7f8aa3; }
+.card-info .stat .stat-rank { display: block; }
+
+/* Header: how many decks the EDHRec page rests on. */
+.sample-line { font-size: 0.85rem; color: #aab3c8; margin: -0.25rem 0 0.5rem; }
+.sample-line strong { color: #e0e0e0; }
+.sample-note { color: #7f8aa3; }
+.sample-chip {
+  display: inline-block;
+  margin-left: 0.3rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #f0d9a0;
+  background: #5a4320;
+}
+.tab-intro { font-size: 0.88rem; max-width: 70rem; }
+
 /* "In EDHRec list" badge — a Slept On pick that's actually a recommended card
    (shown only because its inclusion is under the cap), so not a true sleeper. */
 .card-info .edhrec-badge {
@@ -433,7 +465,7 @@ nav.tabs {
   display: none;
   position: fixed;
   z-index: 200;
-  max-width: 240px;
+  max-width: 280px;
   pointer-events: none;
   padding: 0.4rem 0.5rem;
   background: #0f3460;
@@ -445,6 +477,13 @@ nav.tabs {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 .score-tooltip.visible { display: block; }
+.score-tooltip .tip-head {
+  margin-bottom: 0.35rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid #1f4a80;
+}
+.score-tooltip .tip-line { display: block; color: #cdd9f5; }
+.score-tooltip .tip-line + .tip-line { margin-top: 0.15rem; }
 .score-tooltip strong { display: block; margin-bottom: 0.2rem; color: #aac4e8; }
 .score-tooltip .tip-row { display: flex; align-items: center; gap: 0.3rem; }
 .score-tooltip .tip-val {

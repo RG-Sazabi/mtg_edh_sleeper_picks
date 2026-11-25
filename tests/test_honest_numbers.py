@@ -4,12 +4,19 @@ canonical commander key and the EDHRec tab's filtered first paint. Offline: fake
 HTTP + fixture bulk store. Scores change with WP-2b, so no score value is
 hard-coded here; every expectation is derived from the pipeline's own numbers."""
 
+import html
+import re
+from pathlib import Path
 from urllib.parse import parse_qsl
 
+import pytest
 from werkzeug.datastructures import MultiDict
 
-from services import analysis, edhrec, pipeline
-from tests.helpers import edhrec_data
+import app as app_module
+from services import analysis, bulk, edhrec, pipeline
+from tests.helpers import edhrec_data, edhrec_page
+
+ROOT = Path(__file__).resolve().parent.parent
 
 ATRAXA = "atraxa-praetors-voice"
 THRASIOS = "thrasios-triton-hero-tymna-the-weaver"
@@ -201,3 +208,195 @@ def test_sample_context_and_commander_key(loaded_bulk, fake_http, monkeypatch):
 def test_fit_display_default_is_vs_recommended():
     assert pipeline.FIT_DISPLAY == "vs_recommended"
     assert pipeline.FIT_DISPLAY in pipeline.FIT_DISPLAY_OPTIONS
+
+
+# --------------------------------------------------------------------------
+# Rendered markup: Fit wording, honest inclusion, sample line, page hooks
+# --------------------------------------------------------------------------
+
+TILE_RE = re.compile(
+    r'<div class="card-item" data-name="([^"]*)".*?<div class="card-info">(.*?)</div>',
+    re.S,
+)
+FIT_RE = re.compile(
+    r'<span class="stat stat-fit [^"]*" data-tip="([^"]*)"[^>]*>(.*?)</span>[ \t]*\r?\n',  # noqa: E501
+    re.S,
+)
+INCL_RE = re.compile(
+    r'<span class="stat stat-inclusion (has-data|no-data)"[^>]*>(.*?)</span>[ \t]*\r?\n',  # noqa: E501
+    re.S,
+)
+PERCENT_RE = re.compile(r"\d+(?:\.\d+)?%")
+
+
+@pytest.fixture
+def client(loaded_bulk, fake_http):
+    app_module.app.config["TESTING"] = True
+    with app_module.app.test_client() as c:
+        yield c
+
+
+def _get(client, url) -> str:
+    resp = client.get(url)
+    assert resp.status_code == 200, url
+    return resp.get_data(as_text=True)
+
+
+def _text(fragment: str) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", fragment)).split())
+
+
+def tiles(text: str) -> list[dict]:
+    """Every tile: name, the Fit line's visible and hover text, and the
+    inclusion line's state and visible text."""
+    out = []
+    for name, info in TILE_RE.findall(text):
+        fit = FIT_RE.search(info)
+        incl = INCL_RE.search(info)
+        assert fit and incl, name
+        out.append(
+            {
+                "name": html.unescape(name),
+                "fit": _text(fit.group(2)),
+                "tip": html.unescape(fit.group(1)),
+                "has_data": incl.group(1) == "has-data",
+                "incl": _text(incl.group(2)),
+                "info": info,
+            }
+        )
+    return out
+
+
+URLS = [
+    f"/commander/{ATRAXA}",
+    f"/commander/{ATRAXA}/panel/slept-on?incl_cap=100",
+    f"/commander/{ATRAXA}/panel/edhrec",
+    f"/commander/{THRASIOS}?{DECK}",
+    f"/commander/{THRASIOS}/panel/deck?{DECK}",
+]
+VS_REC_RE = r"Fits better than \d{1,3}% of EDHRec's list"
+
+
+@pytest.mark.parametrize("url", URLS)
+def test_every_tile_shows_fit_and_never_a_raw_score(client, url):
+    found = tiles(_get(client, url))
+    assert found
+    for t in found:
+        assert re.fullmatch(VS_REC_RE, t["fit"]), t
+        assert "Score" not in _text(t["info"])
+        assert re.search(r"Raw score -?\d+\.\d{3}", t["tip"]), t
+        assert "staples score low by design" in t["tip"]
+
+
+@pytest.mark.parametrize("url", URLS)
+def test_inclusion_is_honest(client, url):
+    found = tiles(_get(client, url))
+    slug = THRASIOS if THRASIOS in url else ATRAXA
+    on_page = set(edhrec.inclusion_index_from_data(edhrec_data(slug)))
+    assert any(not t["has_data"] for t in found) or "edhrec" in url
+    for t in found:
+        assert t["has_data"] is (analysis.normalize_name(t["name"]) in on_page), t
+        if t["has_data"]:
+            assert re.match(r"In \d+\.\d% of decks \([\d,]+ of [\d,]+\)", t["incl"])
+        else:
+            assert t["incl"].startswith("Not on EDHRec page (under ~5%)"), t
+            # The only percentage on an off-page tile is the page floor.
+            assert PERCENT_RE.findall(t["incl"]) == ["5%"], t
+            assert "0.0%" not in t["incl"]
+
+
+def test_global_edhrec_rank_is_shown_where_scryfall_has_one(client):
+    found = tiles(_get(client, f"/commander/{ATRAXA}/panel/edhrec"))
+    sol = next(t for t in found if t["name"] == "Sol Ring")
+    rank = bulk.card_record("Sol Ring")["edhrec_rank"]
+    assert f"EDHRec rank #{rank:,}" in sol["incl"]
+
+
+def test_fit_options_render(client, monkeypatch):
+    patterns = {
+        "percentile": r"Fit \d{1,3}(\.\d)?",
+        "rank": r"Fit #[\d,]+ of [\d,]+",
+        "vs_recommended": VS_REC_RE,
+    }
+    url = f"/commander/{ATRAXA}/panel/slept-on?n=5"
+    for mode, pattern in patterns.items():
+        monkeypatch.setattr(pipeline, "FIT_DISPLAY", mode)
+        found = tiles(_get(client, url))
+        assert found
+        for t in found:
+            assert re.fullmatch(pattern, t["fit"]), (mode, t["fit"])
+            assert "Raw score" in t["tip"] and "ranks #" in t["tip"]
+        if mode == "percentile":
+            # Slept On picks are all in the top 1%: one decimal tells them apart.
+            assert all(re.fullmatch(r"Fit 99\.\d", t["fit"]) for t in found[:10])
+
+
+def test_percentile_formatting():
+    from tests.test_panels_markup import BASE_CARD
+
+    cases = ((99.99, "99.9"), (99.0, "99.0"), (98.97, "98"), (41.31, "41"))
+    with app_module.app.test_request_context():
+        mod = app_module.app.jinja_env.get_template("_stats.html").module
+        for pct, shown in cases:
+            card = {**BASE_CARD, "fit_pct": pct, "fit_display": "percentile"}
+            assert _text(str(mod.fit_line(card))) == f"Fit {shown}"
+
+
+def _by_name(client, url) -> dict:
+    return {t["name"]: t for t in tiles(_get(client, url))}
+
+
+def test_same_card_reads_the_same_fit_on_every_tab(client):
+    slept = _by_name(client, f"/commander/{ATRAXA}/panel/slept-on?incl_cap=100&n=100")
+    edh = _by_name(client, f"/commander/{ATRAXA}/panel/edhrec")
+    shared = set(slept) & set(edh)
+    assert shared
+    for name in shared:
+        assert (edh[name]["fit"], edh[name]["tip"]) == (
+            slept[name]["fit"],
+            slept[name]["tip"],
+        )
+    deck = _by_name(client, f"/commander/{THRASIOS}/panel/deck?{DECK}")
+    edh = _by_name(client, f"/commander/{THRASIOS}/panel/edhrec?{DECK}")
+    shared = set(deck) & set(edh)
+    assert shared
+    for name in shared:
+        assert (edh[name]["fit"], edh[name]["tip"]) == (
+            deck[name]["fit"],
+            deck[name]["tip"],
+        )
+
+
+def test_sample_line_and_small_sample_chip(client, monkeypatch):
+    text = _get(client, f"/commander/{ATRAXA}")
+    assert "EDHRec sample: <strong>46,498</strong> decks" in text
+    assert "sample-chip" not in text
+    monkeypatch.setattr(pipeline, "SMALL_SAMPLE_DECKS", 50000)
+    assert "small sample</span>" in _get(client, f"/commander/{ATRAXA}")
+
+
+def test_underplayed_threshold_label(client):
+    text = _get(client, f"/commander/{ATRAXA}?incl_cap=12")
+    assert "on-page cards in up to 12% of decks, plus every unplayed card" in text
+    text = _get(client, f"/commander/{ATRAXA}?incl_cap=0")
+    assert "off: unplayed cards only" in text
+    js = (ROOT / "static/js/filters.js").read_text(encoding="utf-8")
+    assert "plus every unplayed card" in js and "off: unplayed cards only" in js
+
+
+def test_commander_key_is_edhrec_slug_for_both_orderings(client, fake_http):
+    reverse = "tymna-the-weaver-thrasios-triton-hero"
+    fake_http.edhrec_payloads[reverse] = edhrec_page(THRASIOS)
+    keys = set()
+    for slug in (THRASIOS, reverse):
+        page = _get(client, f"/commander/{slug}")
+        body = re.search(r"<body([^>]*)>", page).group(1)
+        assert f'data-commander-slug="{slug}"' in body
+        keys.add(re.search(r'data-commander-key="([^"]*)"', body).group(1))
+    assert keys == {THRASIOS}
+
+
+def test_tooltip_reads_server_markup_only():
+    js = (ROOT / "static/js/filters.js").read_text(encoding="utf-8")
+    assert ".stat-fit" in js and "dataset.tip" in js and "featureCount" in js
+    assert "of ${total} features" in js

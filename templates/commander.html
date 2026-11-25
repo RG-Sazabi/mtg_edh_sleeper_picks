@@ -4,8 +4,8 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/card-detail.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/shortlist.css') }}">
 {% endblock %}
-{#- Page hooks (PRD 5.7): the route slug, the linked deck id ("" without a readable deck) and the canonical view query every panel / detail request starts from. -#}
-{% block body_attrs %} data-commander-slug="{{ request.view_args.slug }}" data-deck-id="{{ request.args.get('deck', '') if deck_cards else '' }}" data-view-query="{{ view_query }}"{% endblock %}
+{#- Page hooks (PRD 5.7): the route slug, EDHRec's own slug for the served page (one key per commander or pairing, whichever ordering the URL used; WP-4), the linked deck id ("" without a readable deck) and the canonical view query every panel / detail request starts from. -#}
+{% block body_attrs %} data-commander-slug="{{ request.view_args.slug }}" data-commander-key="{{ commander_key }}" data-deck-id="{{ request.args.get('deck', '') if deck_cards else '' }}" data-view-query="{{ view_query }}"{% endblock %}
 {% block content %}
 {% set header_commanders = commanders if (commanders is defined and commanders) else [commander] %}
 <header class="commander-header">
@@ -16,6 +16,12 @@
   </div>
   {% endfor %}
 </header>
+{%- if sample and sample.num_decks is not none %}
+<p class="sample-line">EDHRec sample: <strong>{{ "{:,}".format(sample.num_decks) }}</strong> decks
+  {%- if selected_tag or selected_budget or selected_bracket %} in this view{% endif %}
+  {%- if sample.small %} <span class="sample-chip" title="Fewer than 500 decks: inclusion rates and Fit rest on little data, so treat them as rough.">small sample</span>{% endif %}
+  <span class="sample-note">· EDHRec lists cards in about {{ (sample.inclusion_floor * 100) | round(0) | int }}% or more of these decks</span></p>
+{%- endif %}
 <p class="copy-hint">Tip: click a card for details. Each card also has buttons to add it to your shortlist and to copy its name.</p>
 
 {#- Every control lives outside the swapped .panel-body elements, so a panel refresh never replaces a control mid-drag. Initial values come from the server's selection (URL, else the sleeper_prefs cookie). -#}
@@ -72,13 +78,16 @@
 
 <section id="slept-on-section" class="tab-panel active" data-panel-section="slept-on">
   <h2>Slept On</h2>
-  <p>Cards that are not on the commander's EDHRec page (unplayed) or are on it but in few decks (underplayed), with the highest functional overlap.</p>
+  <p class="tab-intro">The cards in {{ commander.name }}'s colours that best match what its decks do, but that its players rarely use: <strong>unplayed</strong> cards (not on its EDHRec page at all) and <strong>underplayed</strong> ones (on the page, in no more of its decks than the threshold below).
+    {%- if fit_display == "vs_recommended" %} Each card's Fit compares its score with the cards EDHRec recommends for this commander.
+    {%- elif fit_display == "rank" %} Each card's Fit is its rank among every card in these colours.
+    {%- else %} Fit is a percentile among every card in these colours (100 = best match).{% endif %} Hover a card for the details.</p>
   <div id="slept-on-controls">
     <label>Show top <input type="range" id="n-slider" min="1" max="100" value="{{ selection.n }}" autocomplete="off">
       <span id="n-label">{{ selection.n }}</span> cards per type</label>
-    <label title="Cards on the EDHRec page are shown only when they are in at most this share of decks. Cards that are not on the page are always shown.">Underplayed threshold: on-page cards in up to
-      <input type="range" id="inclusion-cap" min="0" max="100" value="{{ selection.incl_cap_pct }}" autocomplete="off">
-      <span id="inclusion-label">{{ selection.incl_cap_pct }}</span>% of decks</label>
+    <label title="Unplayed cards (not on the EDHRec page) are always shown. Cards on the page are shown only when they are in at most this share of the commander's decks.">Underplayed threshold
+      <input type="range" id="inclusion-cap" min="0" max="100" value="{{ selection.incl_cap_pct }}" autocomplete="off" aria-describedby="inclusion-label">
+      <span id="inclusion-label">{% if selection.incl_cap_pct == 0 %}off: unplayed cards only{% else %}on-page cards in up to {{ selection.incl_cap_pct }}% of decks, plus every unplayed card{% endif %}</span></label>
     {% if deck_cards %}
     <label><input type="checkbox" id="hide-in-deck-toggle" autocomplete="off" {{ 'checked' if selection.hide_in_deck }}> Hide cards already in my deck</label>
     {% endif %}
@@ -91,6 +100,7 @@
 
 <section id="edhrec-section" class="tab-panel" data-panel-section="edhrec">
   <h2>EDHRec Recommendations</h2>
+  <p class="tab-intro">The cards on {{ commander.name }}'s EDHRec page, with the same Fit as on the other tabs. Fit measures how well a card matches what this commander's decks do, not how strong it is, so generic staples (Sol Ring, Command Tower) score low by design.</p>
   <div class="panel-status" role="status" aria-live="polite" hidden></div>
   <div class="panel-body" data-panel="edhrec">
   {% include "_panel_edhrec.html" %}

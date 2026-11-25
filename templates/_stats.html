@@ -4,19 +4,80 @@
   change here without touching _card.html or the detail template.
 
   Contract (fixed by WP-3; bodies owned by WP-4):
-    fit_line(card)                    -- the card's score line
-    inclusion_line(card, sample=none) -- EDHRec inclusion; `sample` is the page's
-                                         sample context (WP-4), unused for now
+    fit_line(card)                    -- the card's Fit (primary number)
+    inclusion_line(card, sample=none) -- EDHRec inclusion, honest about cards that
+                                         are not on the page; global EDHRec rank.
+                                         `sample` is the page's sample context
+                                         (pipeline.sample_context); without it the
+                                         card's own edhrec_inclusion_floor is used
     price_line(card)                  -- price; "Price unknown" when none
-  Each renders exactly one <span> inside .card-info.
+  Each renders exactly one outer <span class="stat ..."> inside .card-info.
+
+  Fit wording (WP-4): pipeline.FIT_DISPLAY, stamped on every card as
+  `fit_display`: "percentile" ("Fit 99.7"), "rank" ("#74 of 24,419") or
+  "vs_recommended" ("Fits better than 94% of EDHRec's list", the default).
+  Whatever the wording, the same facts go into `data-tip` (one fact per line),
+  which filters.js shows at the top of the hover tooltip: pool rank, percentile,
+  share of EDHRec's list beaten, raw score. The raw score is never on the tile.
 #}
 
+{#- Percentile text: one decimal from 99 up (so Slept On tiles differ), a whole
+    number below; rounded down, so only a true 100 reads 100. -#}
+{% macro _pct_text(pct) -%}
+{%- if pct >= 99 -%}{{ "%.1f" | format((pct * 10) | round(0, "floor") / 10) }}
+{%- else -%}{{ pct | round(0, "floor") | int }}{%- endif -%}
+{%- endmacro %}
+
+{% macro _count(n) -%}{{ "{:,}".format(n | int) }}{%- endmacro %}
+
 {% macro fit_line(card) -%}
-<span class="stat stat-fit">Score: {{ card.buzzword_score | round(3) }}</span>
+{%- set mode = card.fit_display | default("vs_recommended", true) -%}
+{%- set pct = _pct_text(card.fit_pct) -%}
+{%- set rank = "#" ~ _count(card.fit_rank) ~ (" of " ~ _count(card.fit_pool) if card.fit_pool else "") -%}
+{%- set vs = card.fit_vs_rec if card.fit_vs_rec is defined else none -%}
+{%- set vs_pct = (vs | round(0, "floor") | int) if vs is not none else none -%}
+{%- set tip = [
+  "Fit " ~ pct ~ ": ranks " ~ rank ~ " among this colour identity's cards",
+  ("Fits better than " ~ vs_pct ~ "% of this commander's EDHRec list") if vs_pct is not none else "",
+  "Raw score " ~ ("%.3f" | format(card.buzzword_score)),
+  "Fit measures how well a card matches what this commander's decks do, not card strength: generic staples score low by design.",
+] | select | join("\n") -%}
+<span class="stat stat-fit fit-{{ mode | replace('_', '-') }}" data-tip="{{ tip }}" data-feature-count="{{ card.feature_count | default('', true) }}">
+{%- if mode == "rank" -%}
+<span class="fit-label">Fit</span> {{ rank }}
+{%- elif mode == "vs_recommended" and vs_pct is not none -%}
+Fits better than <b>{{ vs_pct }}%</b> of EDHRec's list
+{%- else -%}
+<span class="fit-label">Fit</span> <b>{{ pct }}</b>
+{%- endif -%}
+</span>
 {%- endmacro %}
 
 {% macro inclusion_line(card, sample=none) -%}
-<span class="stat stat-inclusion">Inclusion: {{ (card.edhrec_inclusion * 100) | round(1) }}%</span>
+{%- set floor = sample.inclusion_floor if (sample and sample.inclusion_floor) else (card.edhrec_inclusion_floor | default(0.05, true)) -%}
+{%- set floor_pct = (floor * 100) | round(0) | int -%}
+{%- set has_data = card.edhrec_has_data if card.edhrec_has_data is defined else (card.edhrec_inclusion | default(0)) > 0 -%}
+{%- set rank_tip = ("EDHRec rank #" ~ _count(card.edhrec_rank) ~ ": how widely the card is played across all Commander decks (#1 = most played).") if card.edhrec_rank else "" -%}
+{%- if has_data -%}
+{%- set incl = card.edhrec_inclusion * 100 -%}
+{%- set num, pot = card.edhrec_num_decks, card.edhrec_potential_decks -%}
+{%- set tip = [
+  ("In " ~ _count(num) ~ " of the " ~ _count(pot) ~ " decks for this commander on EDHRec that could play it (built since its release).") if (num is not none and pot) else "On this commander's EDHRec page.",
+  rank_tip,
+] | select | join("\n") -%}
+<span class="stat stat-inclusion has-data" data-tip="{{ tip }}">In {{ "%.1f" | format(incl) if incl >= 0.1 else "<0.1" }}% of decks
+{%- if num is not none and pot %} <small class="incl-counts">({{ _count(num) }} of {{ _count(pot) }})</small>{% endif -%}
+{%- if card.edhrec_rank %}<small class="stat-rank">EDHRec rank #{{ _count(card.edhrec_rank) }}</small>{% endif -%}
+</span>
+{%- else -%}
+{%- set tip = [
+  "Not on this commander's EDHRec page. EDHRec lists only cards in roughly " ~ floor_pct ~ "% or more of its decks, so this card is in fewer (possibly none).",
+  rank_tip,
+] | select | join("\n") -%}
+<span class="stat stat-inclusion no-data" data-tip="{{ tip }}">Not on EDHRec page <small class="incl-floor">(under ~{{ floor_pct }}%)</small>
+{%- if card.edhrec_rank %}<small class="stat-rank">EDHRec rank #{{ _count(card.edhrec_rank) }}</small>{% endif -%}
+</span>
+{%- endif -%}
 {%- endmacro %}
 
 {% macro price_line(card) -%}

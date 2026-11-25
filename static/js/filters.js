@@ -9,7 +9,8 @@
  *     with a 150 ms debounce, abort of in-flight requests and a stale-response guard,
  *   - keeps the state in the URL (history.replaceState) and remembers the filters
  *     in the `sleeper_prefs` cookie (read by the server on the next page),
- *   - handles tabs, the score tooltip (content from server-rendered data-contrib),
+ *   - handles tabs, the card tooltip (content from server-rendered markup: the
+ *     stat lines' data-tip and the tile's data-contrib; no number is computed here),
  *     the Diagnostics checkboxes (sent as mute / allow), and the copy-name toast.
  *
  * Contract for card-detail.js / shortlist.js (PRD 5.7): bind by event delegation
@@ -288,7 +289,16 @@
 
     // ── Filter controls ──
     nSlider.addEventListener('input', () => { nLabel.textContent = nSlider.value; scheduleRefresh(); });
-    inclSlider.addEventListener('input', () => { inclLabel.textContent = inclSlider.value; scheduleRefresh(); });
+    // Same wording as the server-rendered label in commander.html.
+    function inclusionLabel(pct) {
+      return pct === 0
+        ? 'off: unplayed cards only'
+        : `on-page cards in up to ${pct}% of decks, plus every unplayed card`;
+    }
+    inclSlider.addEventListener('input', () => {
+      inclLabel.textContent = inclusionLabel(parseInt(inclSlider.value, 10) || 0);
+      scheduleRefresh();
+    });
     priceInput.addEventListener('input', scheduleRefresh);
     pauperToggle.addEventListener('change', scheduleRefresh);
     if (hideInDeckToggle) hideInDeckToggle.addEventListener('change', scheduleRefresh);
@@ -356,7 +366,10 @@
       });
     });
 
-    // ── Score tooltip: top contributors from the server's data-contrib ──
+    // ── Card tooltip: the stat lines' facts (data-tip on .stat-fit and
+    //    .stat-inclusion, from templates/_stats.html: rank, percentile, share
+    //    of EDHRec's list, raw score, deck counts) and the top contributors
+    //    from data-contrib, "top 5 of N features" ──
     const tip = document.createElement('div');
     tip.className = 'score-tooltip';
     tip.setAttribute('role', 'tooltip');
@@ -367,11 +380,23 @@
       const i = f.indexOf(':');
       return { kind: f.slice(0, i), name: f.slice(i + 1) };
     }
+    function tipLines(el) {
+      if (!el || !el.dataset.tip) return '';
+      return el.dataset.tip.split('\n').filter(Boolean)
+        .map(line => `<span class="tip-line">${escapeHtml(line)}</span>`).join('');
+    }
     function tooltipHTML(card) {
+      const fitEl = card.querySelector('.stat-fit');
+      const head = tipLines(fitEl) + tipLines(card.querySelector('.stat-inclusion'));
+      const headHTML = head ? `<div class="tip-head">${head}</div>` : '';
       let rows = [];
       try { rows = JSON.parse(card.dataset.contrib || '[]'); } catch (_) { rows = []; }
-      if (!rows.length) return '<em>No positive contributors</em>';
-      return '<strong>Top contributors</strong>' + rows.map(([f, w]) => {
+      if (!rows.length) return headHTML + '<em>No positive contributors</em>';
+      const total = parseInt((fitEl && fitEl.dataset.featureCount) || '', 10);
+      const title = total > rows.length
+        ? `Top ${rows.length} of ${total} features`
+        : (rows.length === 1 ? 'Its only feature' : `All ${rows.length} features`);
+      return headHTML + `<strong>${title}</strong>` + rows.map(([f, w]) => {
         const { kind, name } = featureLabel(f);
         return `<span class="tip-row"><span class="kind kind-${escapeHtml(kind)}">${escapeHtml(kind)}</span>`
              + `${escapeHtml(name)}<span class="tip-val">${w >= 0 ? '+' : ''}${Number(w).toFixed(3)}</span></span>`;
