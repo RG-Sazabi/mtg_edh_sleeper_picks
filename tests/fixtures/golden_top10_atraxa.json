@@ -7,11 +7,15 @@
     },
     {
       "name": "Vraska, Betrayal's Sting",
-      "score": 0.820449
+      "score": 0.820147
     },
     {
       "name": "Contagion Engine",
       "score": 0.731889
+    },
+    {
+      "name": "Yawgmoth, Thran Physician",
+      "score": 0.690332
     },
     {
       "name": "Shalai, Voice of Plenty",
@@ -20,10 +24,6 @@
     {
       "name": "The Theorist, Jace Beleren",
       "score": 0.63992
-    },
-    {
-      "name": "Yawgmoth, Thran Physician",
-      "score": 0.611124
     },
     {
       "name": "Bristly Bill, Spine Sower",
@@ -35,11 +35,11 @@
     },
     {
       "name": "Teferi, Who Slows the Sunset",
-      "score": 0.563854
+      "score": 0.563552
     },
     {
-      "name": "Contagion Clasp",
-      "score": 0.561206
+      "name": "Staff of Compleation",
+      "score": 0.562873
     }
   ]
 }

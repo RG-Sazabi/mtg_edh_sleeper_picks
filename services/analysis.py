@@ -132,12 +132,18 @@ class ScoringConfig:
     eps: float = 1e-4
 
 
+# The original feature-lift model (every WP-2b flag off): what the legacy
+# wrappers (compute_feature_stats / _weights, score_breakdown, score_card,
+# score_cards, card_features) always compute.
+LEGACY_CONFIG = ScoringConfig()
+
 # The shipped scoring config. Each flag here was flipped on its own committed
 # gate report in tools/eval_results/ (tools/eval_scoring.flags_without_passing_
 # report; the denylist by the named exemption in GATE_EXEMPTIONS).
 DEFAULT_CONFIG = ScoringConfig(
     apply_denylist=True,
     exclude_basics_from_estimation=True,
+    inherit_functional_parents=True,
 )
 
 _LENGTH_NORMS = ("none", "sqrt")
@@ -240,9 +246,13 @@ def card_features(
     level: str = DEFAULT_LEVEL,
     include_types: bool = False,
 ) -> list[str]:
-    """Legacy list form of ``raw_features`` (default config). Kept for callers
-    that put the feature list on card dicts (Diagnostics re-score)."""
-    return list(raw_features(card, level=level, include_types=include_types))
+    """Legacy list form of ``raw_features`` under the original model
+    (``LEGACY_CONFIG``, like every legacy wrapper here)."""
+    return list(
+        raw_features(
+            card, level=level, include_types=include_types, config=LEGACY_CONFIG
+        )
+    )
 
 
 def _contributions(
@@ -675,7 +685,9 @@ def score_breakdown(
     ``static/js/filters.js`` for the hover tooltip. Pure; no mutation.
     """
     return _contributions(
-        raw_features(card, level=level, include_types=include_types),
+        raw_features(
+            card, level=level, include_types=include_types, config=LEGACY_CONFIG
+        ),
         weights,
         top_n=top_n,
     )
