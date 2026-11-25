@@ -44,7 +44,7 @@ from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, unquote, urlencode
 
 from services import analysis, archidekt, bulk, edhrec, scryfall, selection
 from services.selection import Candidate, Join
@@ -223,6 +223,33 @@ def _parse_ids(raw) -> frozenset[str]:
             if len(ids) >= MAX_FEATURE_IDS:
                 break
     return frozenset(ids)
+
+
+# The remembered filters (PRD 5.8), written by static/js/filters.js on every
+# change: the URL-encoded query string of the filter params, e.g.
+# ``n=20&price_max=1.5&pauper=1&incl_cap=5&hide_in_deck=1`` (``price_max=``
+# empty = no cap). Defaults for any filter the request URL omits; mutes are
+# per-view and never stored.
+PREFS_COOKIE = "sleeper_prefs"
+PREF_KEYS = ("n", "price_max", "pauper", "incl_cap", "hide_in_deck")
+MAX_PREFS_COOKIE_LEN = 512
+
+
+def parse_prefs_cookie(raw: str | None) -> dict:
+    """The ``sleeper_prefs`` cookie as a prefs mapping for
+    ``parse_selection_params``: whitelisted keys only, first value wins,
+    anything unreadable ignored (values are clamped later). Never raises."""
+    if not raw or len(raw) > MAX_PREFS_COOKIE_LEN:
+        return {}
+    prefs: dict[str, str] = {}
+    try:
+        pairs = parse_qsl(unquote(raw), keep_blank_values=True)
+    except ValueError:
+        return {}
+    for key, value in pairs:
+        if key in PREF_KEYS and key not in prefs:
+            prefs[key] = value
+    return prefs
 
 
 def parse_selection_params(

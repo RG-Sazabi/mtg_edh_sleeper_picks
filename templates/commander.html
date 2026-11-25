@@ -53,7 +53,7 @@
     Include card types &amp; subtypes
   </label>
   <label>Max price: $<input type="number" id="price-cap" min="0" step="0.01" placeholder="any" autocomplete="off"
-    value="{{ selection.price_max if selection.price_max is not none else '' }}"></label>
+    value="{{ '%g' | format(selection.price_max) if selection.price_max is not none else '' }}"></label>
   <label title="Cards ever printed at common.">
     <input type="checkbox" id="pauper-toggle" autocomplete="off" {{ 'checked' if selection.pauper }}> Pauper only (commons)</label>
   <p class="scope-note"><strong>Theme</strong>, <strong>Level</strong>, and

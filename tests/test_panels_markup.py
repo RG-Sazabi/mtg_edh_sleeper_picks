@@ -332,3 +332,56 @@ def test_diagnostics_rows_follow_mute_allow_denied_and_members(client, monkeypat
     assert "Same cards as: otag:twin-a, otag:twin-b" in row
     plain = _row(text, holder["collapsed"])
     assert " checked" in toggle(plain[1])
+
+
+# --------------------------------------------------------------------------
+# Remembered filters: the sleeper_prefs cookie (PRD 5.8)
+# --------------------------------------------------------------------------
+
+# What filters.js writes: encodeURIComponent of the filter query string.
+PREFS = "n%3D7%26price_max%3D2.5%26pauper%3D1%26incl_cap%3D25%26hide_in_deck%3D0"
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        (PREFS, {"n": "7", "price_max": "2.5", "pauper": "1", "incl_cap": "25",
+                 "hide_in_deck": "0"}),
+        ("n=7&pauper=1", {"n": "7", "pauper": "1"}),  # unencoded also reads
+        ("price_max%3D", {"price_max": ""}),
+        ("mute%3Dotag%3Aramp%26n%3D3", {"n": "3"}),  # mutes are never remembered
+        ("n%3D3%26n%3D9", {"n": "3"}),
+        ("%%%garbage", {}),
+        ("", {}),
+        (None, {}),
+        ("n%3D3" + "x" * 600, {}),
+    ],
+)
+def test_parse_prefs_cookie(raw, expected):
+    assert pipeline.parse_prefs_cookie(raw) == expected
+
+
+def test_cookie_prefills_a_new_commander_and_the_url_wins(client):
+    client.set_cookie(pipeline.PREFS_COOKIE, PREFS)
+    text = _get(client, f"/commander/{ATRAXA}")
+    assert re.search(r'id="n-slider"[^>]*value="7"', text)
+    assert re.search(r'id="pauper-toggle"[^>]*checked', text)
+    assert re.search(r'id="price-cap"[^>]*value="2.5"', text, re.S)
+    assert re.search(r'id="inclusion-cap"[^>]*value="25"', text)
+    # Explicit URL values override the cookie, including "off" and "no cap".
+    text = _get(client, f"/commander/{ATRAXA}?pauper=0&price_max=&n=12")
+    assert not re.search(r'id="pauper-toggle"[^>]*checked', text)
+    assert re.search(r'id="price-cap"[^>]*value=""', text, re.S)
+    assert re.search(r'id="n-slider"[^>]*value="12"', text)
+    # The panel endpoint reads the same defaults.
+    frag = _get(client, f"/commander/{ATRAXA}/panel/slept-on")
+    sections = re.findall(r'data-type="[^"]*" data-qualifying="(\d+)">\s*'
+                          r'<p class="section-count">Showing (\d+) of', frag)
+    assert sections and all(int(shown) == min(7, int(q)) for q, shown in sections)
+
+
+def test_bad_cookie_is_ignored(client):
+    client.set_cookie(pipeline.PREFS_COOKIE, "n%3Dabc%26pauper%3Dmaybe%26incl_cap%3D-4")
+    text = _get(client, f"/commander/{ATRAXA}")
+    assert re.search(r'id="n-slider"[^>]*value="50"', text)
+    assert re.search(r'id="inclusion-cap"[^>]*value="0"', text)
