@@ -149,7 +149,6 @@ def _validate(config: ScoringConfig) -> None:
 # WP-2b flags whose evaluation step has not landed yet: implemented below but
 # refused until their gate report is in (removed one step at a time).
 _PENDING_STEPS: tuple[str, ...] = (
-    "length_norm",
     "shrinkage_kappa",
 )
 

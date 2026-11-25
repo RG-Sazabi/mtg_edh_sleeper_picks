@@ -9,6 +9,7 @@ depth 1 and are kept as themselves at every level; ``cycle-zz-*`` tags are
 denied by the ``cycle-`` prefix rule.
 """
 
+from math import sqrt
 
 import pytest
 from werkzeug.datastructures import MultiDict
@@ -275,11 +276,47 @@ def test_ur_dragon_roll_d20_and_ancient_dragon_cycle_collapse(loaded_bulk):
 
 
 # --------------------------------------------------------------------------
+# 3: square-root length normalisation
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("collapse", [False, True])
+def test_sqrt_matches_the_harness_reference(policy, atraxa, collapse):
+    base = Cfg(apply_denylist=True, collapse_identical=collapse)
+    plain = analysis.build_model(atraxa.page_cards, config=base)
+    model = analysis.build_model(
+        atraxa.page_cards, config=Cfg(apply_denylist=True, collapse_identical=collapse,
+                                      length_norm="sqrt")
+    )
+    assert dict(model.weights) == dict(plain.weights)
+    checked = 0
+    for card in atraxa.candidates:
+        feats = _feats(model, card)
+        assert model.score_features(feats) == pytest.approx(
+            loo.reference_sqrt_score(plain, feats), abs=1e-9
+        )
+        if len(model.breakdown_features(feats)) >= 2:
+            # A muted feature leaves k as well as the sum.
+            muted = model.default_inactive | {model.breakdown_features(feats)[0][0]}
+            rest = model.breakdown_features(feats, muted)
+            assert model.score_features(feats, muted) == pytest.approx(
+                sum(w for _, w in rest) / sqrt(len(rest)), abs=1e-9
+            )
+            assert model.score_features(feats, muted) == pytest.approx(
+                loo.reference_sqrt_score(plain, feats, muted), abs=1e-9
+            )
+            checked += 1
+    assert checked > 50
+    assert model.score_features(()) == 0.0
+
+
+# --------------------------------------------------------------------------
 # Through the pipeline (DEFAULT_CONFIG patched; the shipped default is untouched)
 # --------------------------------------------------------------------------
 
 FULL = Cfg(apply_denylist=True, inherit_functional_parents=True,
-           exclude_basics_from_estimation=True, collapse_identical=True)
+           exclude_basics_from_estimation=True, collapse_identical=True,
+           length_norm="sqrt")
 
 
 def _resolve(query=""):
