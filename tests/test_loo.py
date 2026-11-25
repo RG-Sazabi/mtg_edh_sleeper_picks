@@ -5,13 +5,14 @@ cycle hold-out, the reference square-root normalisation, spec parsing and the ga
 on synthetic results. The real-cache gate lives in ``tests/eval/``.
 """
 
+import json
 from math import sqrt
 
 import pytest
 
 from services import analysis
 from tests.helpers import edhrec_data
-from tools import loo
+from tools import eval_scoring, loo
 
 SQRT = loo.EvalSpec(ref_length_norm="sqrt")
 
@@ -74,10 +75,10 @@ def _strip_timing(panel):
 
 
 def test_run_panel_is_deterministic(loaded_bulk):
-    # Two commanders keep the offline suite fast (Krenko is the cheapest; Vazi
-    # has cycle-mates); the eval test runs the whole panel on the real cache.
+    # The two cheapest commanders keep the offline suite fast; the eval test
+    # runs the whole panel on the real cache.
     slugs = ("krenko-mob-boss", "vazi-keen-negotiator")
-    configs = {"baseline": analysis.DEFAULT_CONFIG, "sqrt": SQRT}
+    configs = {"baseline": analysis.DEFAULT_CONFIG}
     first = _strip_timing(loo.run_panel(configs, slugs=slugs, holdout="cycle"))
     second = _strip_timing(loo.run_panel(configs, slugs=slugs, holdout="cycle"))
     assert first == second
@@ -311,9 +312,116 @@ def test_gate_fails_on_pooled_drop_within_tolerance():
     assert lines[1].startswith("FAIL pooled top-5% recall 119 -> 118")
 
 
+def test_gate_requires_both_pooled_metrics():
+    base = _result(PAPER_BASE)
+    cand = _result({**PAPER_BASE, "vazi": (64, 19, 45)})  # top-1% pooled -1
+    passed, lines = loo.gate(base, cand)
+    assert not passed
+    assert lines[0].startswith("FAIL pooled top-1%")
+    assert lines[1].startswith("ok   pooled top-5%")
+
+
 def test_gate_refuses_unpaired_results():
     base = _result(PAPER_BASE)
     with pytest.raises(ValueError):
         loo.gate(base, _result({**PAPER_BASE, "ur": (60, 18, 31)}))
     with pytest.raises(ValueError):
         loo.gate(base, _result({k: v for k, v in PAPER_BASE.items() if k != "ur"}))
+
+
+# --------------------------------------------------------------------------
+# CLI (tools/eval_scoring.py) on the sample store
+# --------------------------------------------------------------------------
+
+
+def test_cli_spec_helpers():
+    assert eval_scoring._baseline_spec("current").config == analysis.DEFAULT_CONFIG
+    assert eval_scoring._baseline_spec("original") == loo.EvalSpec()
+    assert eval_scoring.report_name(
+        loo.parse_spec("length_norm=sqrt,min_support=4"), "2026-11-25"
+    ) == "2026-11-25-length_norm-sqrt_min_support-4.json"
+    assert eval_scoring.report_name(SQRT, "2026-11-25") == (
+        "2026-11-25-ref_length_norm-sqrt.json"
+    )
+
+
+@pytest.fixture
+def cli_store(loaded_bulk, monkeypatch):
+    """The CLI on the fixture sample instead of the real cache/."""
+    monkeypatch.setattr(eval_scoring, "load_real_store", loo.bulk.snapshot_info)
+    return loaded_bulk
+
+
+def test_cli_candidate_run_writes_report_and_exits_on_gate(cli_store, tmp_path,
+                                                           capsys):
+    out = tmp_path / "r.json"
+    code = eval_scoring.main([
+        "--candidate", "ref_length_norm=sqrt", "--slugs", "krenko-mob-boss",
+        "--out", str(out),
+    ])
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert code == (0 if report["gate"]["card"]["passed"] else 1)
+    assert report["kind"] == "candidate"
+    assert set(report["runs"]) == {"card", "cycle"}
+    assert report["specs"]["candidate"]["label"] == "ref_length_norm=sqrt"
+    assert report["specs"]["baseline"]["label"] == "default"
+    assert set(report["fixtures_sha256"]) == {"krenko-mob-boss"}
+    run = report["runs"]["card"]
+    res = run["configs"]["baseline"]["commanders"]["krenko-mob-boss"]
+    assert run["card_columns"][4] == "pct"
+    assert len(res["cards"]) == res["n_page"]
+    text = capsys.readouterr().out
+    assert "[card hold-out] baseline: default" in text
+    assert "[cycle hold-out] candidate - baseline" in text
+    assert "strict (tolerance 0)" in text
+
+
+def test_cli_usage_errors_exit_2(cli_store, monkeypatch):
+    assert eval_scoring.main(["--candidate", "min_support=4", "--holdout", "card",
+                              "--gate-holdout", "cycle", "--no-write"]) == 2
+    assert eval_scoring.main(["--candidate", "bogus=1", "--no-write"]) == 2
+
+    def not_yet(*args, **kwargs):
+        raise NotImplementedError("ScoringConfig option(s) not implemented yet")
+
+    monkeypatch.setattr(analysis, "build_model", not_yet)
+    assert eval_scoring.main(["--candidate", "collapse_identical=true",
+                              "--no-write"]) == 2
+
+
+def test_cli_candidate_failing_gate_exits_1(cli_store, monkeypatch):
+    def failing(baseline, candidate, tolerance=loo.GATE_TOLERANCE_CARDS):
+        return False, ["verdict: FAIL"]
+
+    monkeypatch.setattr(loo, "gate", failing)
+    code = eval_scoring.main(["--candidate", "min_support=4", "--holdout", "card",
+                              "--slugs", "krenko-mob-boss", "--no-write"])
+    assert code == 1
+
+
+def test_cross_check_against_paper_shaped_results(loaded_bulk):
+    run = loo.run_panel({"baseline": loo.EvalSpec(), "ref_sqrt": SQRT},
+                        slugs=("krenko-mob-boss",))
+    paper = {"krenko-mob-boss": {}}
+    for name, variant in eval_scoring.PAPER_VARIANTS.items():
+        m = run["configs"][name]["commanders"]["krenko-mob-boss"]
+        paper["krenko-mob-boss"].update({
+            "n_rec": m["n_page"], "n_non_rec": m["n_candidates"],
+            "n_hi_syn": m["n_hi"],
+        })
+        paper["krenko-mob-boss"][variant] = {
+            "hi_syn_top1": m["hi_top1_share"], "hi_syn_top5": m["hi_top5_share"],
+            "share_in_top_1pct": m["top1_share"],
+            "share_in_top_5pct": m["top5_share"],
+            "auc_hi_syn": round(m["auc_hi"], 4), "auc": round(m["auc"], 4),
+            "auc_lo_syn": round(m["auc_lo"], 4),
+            "spearman_vs_synergy": round(m["spearman_vs_synergy"], 4),
+        }
+    check = eval_scoring.cross_check(run, paper)
+    assert check["agrees"] and check["max_abs_diff_cards"] == 0
+    assert "AGREES" in eval_scoring.format_cross_check(check)
+    # Two cards off in one cell exceeds the one-card bar.
+    n_hi = paper["krenko-mob-boss"]["n_hi_syn"]
+    paper["krenko-mob-boss"]["sqrt_weighted"]["hi_syn_top5"] += 2 / n_hi
+    check = eval_scoring.cross_check(run, paper)
+    assert not check["agrees"] and check["max_abs_diff_cards"] == 2
