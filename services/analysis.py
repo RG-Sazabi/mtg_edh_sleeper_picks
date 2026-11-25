@@ -46,7 +46,8 @@ Callers build one immutable ``FeatureModel`` per scoring set with
 weights, the canonical feature form, scoring and the per-card breakdown. How the
 model is estimated is controlled by a ``ScoringConfig``, so scoring internals can
 change (WP-2b: denylist, collapse, length normalisation, shrinkage) without
-touching any call site. ``DEFAULT_CONFIG`` reproduces the original model exactly;
+touching any call site. ``DEFAULT_CONFIG`` is the shipped (M1) config;
+``LEGACY_CONFIG`` (= ``ScoringConfig()``) reproduces the original model exactly and
 the older functions (``compute_feature_stats``, ``compute_feature_weights``,
 ``score_breakdown``, ``score_card``, ``score_cards``) remain as thin wrappers.
 
@@ -95,8 +96,9 @@ SLEPT_ON_TYPE_SECTIONS = [
 @dataclass(frozen=True)
 class ScoringConfig:
     """
-    How a ``FeatureModel`` is estimated and applied. Every default reproduces the
-    original feature-lift model exactly (``DEFAULT_CONFIG``).
+    How a ``FeatureModel`` is estimated and applied. Every field default
+    reproduces the original feature-lift model exactly (``LEGACY_CONFIG``); the
+    shipped config is ``DEFAULT_CONFIG``.
 
     Milestone 1 WP-2b flags (PRD WP-2b / section 6; each one is evidence-gated
     by ``tools/eval_scoring.py`` before it may be flipped in ``DEFAULT_CONFIG``):
@@ -146,6 +148,7 @@ DEFAULT_CONFIG = ScoringConfig(
     inherit_functional_parents=True,
     collapse_identical=True,
     shrinkage_kappa=2.0,
+    length_norm="sqrt",  # last: fails the gate without shrinkage, passes after
 )
 
 _LENGTH_NORMS = ("none", "sqrt")

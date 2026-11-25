@@ -327,8 +327,9 @@ def test_fit_options_render(client, monkeypatch):
             assert re.fullmatch(pattern, t["fit"]), (mode, t["fit"])
             assert "Raw score" in t["tip"] and "ranks #" in t["tip"]
         if mode == "percentile":
-            # Slept On picks are all in the top 1%: one decimal tells them apart.
-            assert all(re.fullmatch(r"Fit 99\.\d", t["fit"]) for t in found[:10])
+            # The best pick is in the top 1%, where one decimal tells picks apart
+            # (on the ~3.4k-card fixture sample, lower picks can fall below 99).
+            assert re.fullmatch(r"Fit 99\.\d", found[0]["fit"])
 
 
 def test_percentile_formatting():
