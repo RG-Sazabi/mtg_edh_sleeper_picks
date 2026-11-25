@@ -5,7 +5,15 @@ import time
 
 from flask import Flask, render_template, request, redirect, url_for, jsonify
 
-from services import archidekt, bulk, card_detail, edhrec, pipeline, scryfall
+from services import (
+    archidekt,
+    bulk,
+    card_detail,
+    edhrec,
+    pipeline,
+    scryfall,
+    tag_policy,
+)
 
 app = Flask(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -84,6 +92,19 @@ def partners():
     return jsonify(bulk.partner_eligibility(name))
 
 
+def _canonical_redirect(error):
+    # EDHRec answered the slug with a redirect stub (reversed partner pairing):
+    # send the browser one hop to the same route on the canonical slug, keeping
+    # the query string. None when the error is a real error.
+    if not getattr(error, "redirect_slug", ""):
+        return None
+    args = dict(request.view_args or {})
+    args["slug"] = error.redirect_slug
+    url = url_for(request.endpoint, **args)
+    query = request.query_string.decode("utf-8", "replace")
+    return redirect(f"{url}?{query}" if query else url, code=302)
+
+
 def _prefs() -> dict:
     # Remembered filters (sleeper_prefs cookie, written by filters.js): the
     # defaults for any selection param the URL leaves out.
@@ -105,6 +126,9 @@ def commander(slug):
         view, sel, refresh=refresh, warnings=warnings
     )
     if isinstance(result, pipeline.ViewError):
+        moved = _canonical_redirect(result)
+        if moved:
+            return moved
         return render_template("error.html", message=result.message), result.status
     context = result.template_context()
     built = time.perf_counter()
@@ -129,6 +153,9 @@ def commander_panel(slug, panel):
     sel = pipeline.parse_selection_params(request.args, _prefs())
     result = pipeline.build_panel(view, sel, panel)
     ms = round((time.perf_counter() - started) * 1000)
+    moved = _canonical_redirect(result)
+    if moved:
+        return moved
     if isinstance(result, pipeline.ViewError):
         body = render_template(
             "_panel_fragment.html", panel=panel, error=result.message, ms=ms
@@ -159,6 +186,9 @@ def commander_card(slug, oracle_id):
     sel = pipeline.parse_selection_params(request.args, _prefs())
     resolved = pipeline.resolve(view, sel)
     detail = None
+    moved = _canonical_redirect(resolved)
+    if moved:
+        return moved
     if isinstance(resolved, pipeline.ViewError):
         error, status = resolved.message, resolved.status
     else:
@@ -180,6 +210,19 @@ def commander_card(slug, oracle_id):
     return body, status, {"Cache-Control": "no-store"}
 
 
+def _warm_up_and_check_tags():
+    # Startup: build the bulk store, then warn about deny rules that match no tag
+    # (a Scryfall rename or re-parenting would otherwise silently disable one;
+    # PRD 6.2 / R10).
+    scryfall.warm_up()
+    for rule in tag_policy.unmatched_rules():
+        app.logger.warning(
+            "tag denylist rule matches no oracle tag (renamed upstream?): %s %r",
+            rule.kind,
+            rule.value,
+        )
+
+
 if __name__ == "__main__":
     # Debug (reloader + Werkzeug debugger) stays ON by default so `python app.py`
     # behaves as before; set FLASK_DEBUG=0 (or false/no/off) to turn it off.
@@ -199,5 +242,5 @@ if __name__ == "__main__":
     # WERKZEUG_RUN_MAIN=true — warm there, not in the parent, to avoid loading
     # the bulk files twice.
     if not debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
-        threading.Thread(target=scryfall.warm_up, daemon=True).start()
+        threading.Thread(target=_warm_up_and_check_tags, daemon=True).start()
     app.run(debug=debug)

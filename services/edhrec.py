@@ -131,6 +131,25 @@ def is_safe_scope_slug(value: str) -> bool:
 # Fetch-failure kinds reported by fetch_commander_scope().
 FETCH_NOT_FOUND = "not_found"  # 4xx, or a 200 without a page container
 FETCH_NETWORK = "network"  # connection error, timeout, 5xx / 429
+# A 200 whose body is EDHRec's {"redirect": "/commanders/<canonical>"} stub (the
+# reversed ordering of a partner pairing). The cached entry's data is
+# {"redirect": "<canonical slug>"}; read it with redirect_target().
+FETCH_REDIRECT = "redirect"
+
+# A canonical commander slug inside a redirect stub (pairing slugs can be long).
+_REDIRECT_RE = re.compile(r"/commanders/([a-z0-9][a-z0-9-]{0,199})/?")
+
+
+def _redirect_slug(payload) -> str | None:
+    """The commander slug a ``{"redirect": "/commanders/<slug>[/...]"}`` stub
+    points to, or ``None`` for anything else."""
+    if not isinstance(payload, dict) or "container" in payload:
+        return None
+    target = payload.get("redirect")
+    if not isinstance(target, str):
+        return None
+    m = _REDIRECT_RE.match(target)
+    return m.group(1) if m else None
 
 
 def _fetch_json_dict(url: str) -> tuple[dict | None, str | None]:
@@ -156,6 +175,10 @@ def _fetch_json_dict(url: str) -> tuple[dict | None, str | None]:
     try:
         resp.raise_for_status()
         payload = resp.json()
+        target = _redirect_slug(payload)
+        if target:
+            logger.info("EDHRec redirect stub for %r -> %r", url, target)
+            return {"redirect": target}, FETCH_REDIRECT
         data = payload["container"]["json_dict"]
         data["panels"] = payload.get("panels", {})
         return data, None
@@ -179,7 +202,7 @@ _page_cache = TTLCache(maxsize=PAGE_CACHE_SIZE)
 
 def _entry_ttl(entry: tuple) -> float:
     _, err, _ = entry
-    if err is None:
+    if err in (None, FETCH_REDIRECT):
         return PAGE_TTL_SECONDS
     if err == FETCH_NOT_FOUND:
         return NOT_FOUND_TTL_SECONDS
@@ -243,14 +266,31 @@ def fetch_commander_scope(
     error = FETCH_NOT_FOUND
     for th, bg in dict.fromkeys(attempts):  # dedupe, preserve order
         cached, err, fetched_at = _fetch_cached(_scope_url(slug, th, bg), refresh)
-        if cached:
+        if cached and err is None:
             data = dict(cached)
             data["served_scope"] = {"theme": th, "budget": bg}
             data["fetched_at"] = fetched_at
             return data, None
         if err == FETCH_NETWORK:
             error = FETCH_NETWORK
+    if error != FETCH_NETWORK and redirect_target(slug):
+        return None, FETCH_REDIRECT
     return None, error
+
+
+def redirect_target(slug: str) -> str | None:
+    """
+    The canonical commander slug EDHRec redirects ``slug``'s base page to (its
+    answer for the reversed ordering of a partner pairing), or ``None``. Reads
+    the page cache (``fetch_commander_scope`` always tries the base page last,
+    so this makes no extra request after it). A stub pointing back at ``slug``
+    itself is ignored, so following it can never loop.
+    """
+    cached, err, _ = _fetch_cached(_scope_url(slug))
+    if err != FETCH_REDIRECT or not cached:
+        return None
+    target = cached.get("redirect")
+    return target if target and target != slugify(slug) else None
 
 
 def get_commander_data(

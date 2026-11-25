@@ -264,3 +264,43 @@ def test_same_card_same_fit_in_every_panel(client):
             overlap += 1
             assert card["fit_pct"] == fits[card["name"]], card["name"]
     assert overlap
+
+
+# --------------------------------------------------------------------------
+# Reversed partner pairing: EDHRec answers with a redirect stub
+# --------------------------------------------------------------------------
+
+REVERSED = "tymna-the-weaver-thrasios-triton-hero"
+
+
+def test_reversed_pairing_redirects_to_the_canonical_slug(client, fake_http):
+    from services import edhrec
+
+    assert edhrec.fetch_commander_scope(REVERSED) == (None, edhrec.FETCH_REDIRECT)
+    assert edhrec.redirect_target(REVERSED) == THRASIOS
+    resp = client.get(f"/commander/{REVERSED}?pauper=1&deck=1727139&mute=otag:x")
+    assert resp.status_code == 302
+    loc = resp.headers["Location"]
+    assert loc.startswith(f"/commander/{THRASIOS}?")
+    for part in ("pauper=1", "deck=1727139", "mute=otag"):
+        assert part in loc, loc
+    assert client.get(loc).status_code == 200
+    # The panel and detail endpoints follow the same single hop.
+    resp = client.get(f"/commander/{REVERSED}/panel/slept-on?n=5")
+    assert resp.status_code == 302
+    assert resp.headers["Location"] == f"/commander/{THRASIOS}/panel/slept-on?n=5"
+    resp = client.get(f"/commander/{REVERSED}/card/abc")
+    assert resp.headers["Location"] == f"/commander/{THRASIOS}/card/abc"
+
+
+def test_redirect_stub_is_followed_only_to_another_commander(client, fake_http):
+    from services import edhrec
+
+    # A stub pointing at itself, outside /commanders/ or at junk is "not found".
+    targets = (f"/commanders/{REVERSED}", "/cards/sol-ring", "/commanders/../x", "")
+    for target in targets:
+        edhrec.clear_cache()
+        fake_http.edhrec_payloads[REVERSED] = {"redirect": target}
+        assert edhrec.redirect_target(REVERSED) is None, target
+        assert client.get(f"/commander/{REVERSED}").status_code == 404, target
+    assert client.get("/commander/no-such-commander").status_code == 404

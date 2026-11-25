@@ -573,10 +573,14 @@ def deck_fingerprint(card_names) -> str:
 
 @dataclass(frozen=True)
 class ViewError:
-    """A view that cannot be built: the HTTP status and a user-facing message."""
+    """A view that cannot be built: the HTTP status and a user-facing message.
+    ``redirect_slug`` is set when EDHRec answered with a redirect stub (the
+    reversed ordering of a partner pairing): the routes send the browser to
+    that canonical slug instead of showing the error."""
 
     status: int
     message: str
+    redirect_slug: str = ""
 
 
 class Resolved:
@@ -615,6 +619,10 @@ class Resolved:
         # Every active weighted feature, so the tooltip can say "top 5 of N".
         breakdown = self.model.breakdown_features(feats, self.inactive)
         card["feature_count"] = len(breakdown)
+        # How the raw score derives from the contributors ("sqrt": their sum
+        # divided by sqrt(feature_count)), so the tooltip never implies the
+        # listed weights add up to it.
+        card["score_norm"] = self.model.config.length_norm
         card["contrib"] = [[f, w] for f, w in breakdown[:CONTRIB_TOP_N]]
         card["sections"] = analysis.sections_for(card)
         return card
@@ -704,6 +712,14 @@ def resolve(
     )
     info = edhrec.commander_info_from_data(display_data) if display_data else None
     commanders = edhrec.commanders_from_data(display_data) if display_data else []
+    if fetch_error == edhrec.FETCH_REDIRECT:
+        target = edhrec.redirect_target(slug)
+        if target:
+            return ViewError(
+                302,
+                f"'{slug}' is listed on EDHRec as '{target}'.",
+                redirect_slug=target,
+            )
     if fetch_error == edhrec.FETCH_NETWORK:
         return ViewError(
             502,
@@ -901,6 +917,7 @@ class CommanderView:
             "sample": sample_context(r),
             "commander_key": r.info.get("slug") or edhrec.slugify(view.slug),
             "fit_display": FIT_DISPLAY,
+            "score_norm": r.model.config.length_norm,
         }
         return ctx
 
