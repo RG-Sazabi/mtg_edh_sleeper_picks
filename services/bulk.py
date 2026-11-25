@@ -40,7 +40,7 @@ import re
 import threading
 import time
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import requests
 
@@ -426,7 +426,8 @@ def _trim(card: dict) -> dict:
     # price_usd / ever_common are overwritten in _build_card_index with values
     # aggregated across every paper printing of the card.
     price_raw = (card.get("prices") or {}).get("usd")
-    legal = (card.get("legalities") or {}).get("commander") == "legal"
+    legality = (card.get("legalities") or {}).get("commander")
+    legal = legality == "legal"
     partner_kind, partner_detail = _partner_kind(card)
     return {
         "name": card.get("name", ""),
@@ -446,6 +447,12 @@ def _trim(card: dict) -> dict:
         # results and sticker sheets (which it also marks legal). The records
         # stay indexed so card_record() still resolves them by name.
         "commander_legal": legal and not _is_undeckable(card),
+        # In preview: Scryfall marks a card "not_legal" until its release date.
+        # Such a commander is offered in the search autocomplete only (its page
+        # works by slug); it never enters a candidate pool.
+        "preview": legality == "not_legal"
+        and (card.get("released_at") or "") > date.today().isoformat()
+        and not _is_undeckable(card),
         "layout": card.get("layout", ""),
         "can_be_commander": _can_be_commander(card),
         "partner_kind": partner_kind,
@@ -857,6 +864,13 @@ def tag_parents_of(slug: str) -> tuple[str, ...]:
     return tuple(_store.tag_parents.get(slug, ()))
 
 
+def all_tags() -> tuple[str, ...]:
+    """Every oracle-tag slug in the loaded hierarchy, sorted (``()`` before a
+    load succeeds)."""
+    ensure_loaded()
+    return tuple(sorted(_store.tag_parents))
+
+
 def tag_description(slug: str) -> str:
     """Scryfall's description of an oracle tag; ``""`` when unknown or empty."""
     ensure_loaded()
@@ -901,7 +915,9 @@ def color_identity_pool(color_identity: list[str]) -> list[dict]:
 def commander_names() -> list[str]:
     """
     Sorted, deduped list of legal-commander names (front face only) for the
-    search-bar autocomplete. Built once per process and memoized; pure in-memory.
+    search-bar autocomplete, plus commanders still in preview (``preview``:
+    not legal yet only because they are unreleased). Built once per store and
+    memoized; pure in-memory.
     """
     ensure_loaded()
     store = _store
@@ -909,7 +925,9 @@ def commander_names() -> list[str]:
         names = {
             rec["name"].split(" // ", 1)[0]
             for rec in store.cards
-            if rec["can_be_commander"] and rec["commander_legal"] and rec["name"]
+            if rec["can_be_commander"]
+            and (rec["commander_legal"] or rec.get("preview"))
+            and rec["name"]
         }
         store.commander_names = sorted(names, key=str.casefold)
     return store.commander_names

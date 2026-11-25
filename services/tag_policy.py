@@ -329,12 +329,8 @@ def functional_parents(slug: str) -> frozenset[str]:
 
 
 def all_tags() -> tuple[str, ...]:
-    """Every oracle-tag slug in the loaded hierarchy, sorted.
-
-    Reads the store's parent map directly: ``services.bulk`` has no public
-    "list every tag" accessor (requested in the WP-2b report)."""
-    bulk.ensure_loaded()
-    return tuple(sorted(bulk._store.tag_parents))
+    """Every oracle-tag slug in the loaded hierarchy, sorted (``bulk.all_tags``)."""
+    return bulk.all_tags()
 
 
 def rule_matches(rule: DenyRule, tags=None) -> list[str]:

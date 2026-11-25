@@ -168,3 +168,15 @@ def test_extra_rules_apply_only_inside_the_block(policy):
         assert policy.deny_category("eponymous") == "name"
     assert not policy.is_denied("triggered-ability")
     assert not policy.is_denied("virtual-vanilla")
+
+
+def test_startup_warns_about_unmatched_rules(monkeypatch, caplog):
+    """PRD 6.2 / R10: a rule matching no tag is logged when the app warms up."""
+    import app as app_module
+
+    gone = tp.DenyRule("tag", "no-such-tag", "trivia", "x")
+    monkeypatch.setattr(app_module.scryfall, "warm_up", lambda: None)
+    monkeypatch.setattr(tp, "unmatched_rules", lambda: [gone])
+    with caplog.at_level("WARNING"):
+        app_module._warm_up_and_check_tags()
+    assert "no-such-tag" in caplog.text

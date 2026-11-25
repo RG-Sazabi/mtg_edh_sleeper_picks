@@ -346,3 +346,37 @@ def test_no_real_cache_dir_in_tests(loaded_bulk):
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cache"
     )
     assert os.path.abspath(bulk.CACHE_DIR) != os.path.abspath(real_cache)
+
+
+def test_preview_commanders_are_offered_in_autocomplete_only(loaded_bulk, monkeypatch):
+    """A commander still in preview (Scryfall: not_legal until its release date)
+    is in the autocomplete list but never in a candidate pool; a not_legal card
+    released in the past (e.g. an Un-card) stays out of both."""
+    base = {
+        "object": "card", "layout": "normal", "type_line": "Legendary Creature — Human",
+        "color_identity": ["U"], "games": ["paper"], "rarity": "mythic",
+        "oracle_text": "", "prices": {}, "image_uris": {"normal": "https://img/x.jpg"},
+    }
+    future = dict(base, name="Zz Preview Commander", oracle_id="pv-1",
+                  released_at="2999-01-01", legalities={"commander": "not_legal"})
+    past = dict(base, name="Zz Old Not Legal", oracle_id="pv-2",
+                released_at="2001-01-01", legalities={"commander": "not_legal"})
+    recs = [bulk._trim(future), bulk._trim(past)]
+    assert recs[0]["preview"] and not recs[0]["commander_legal"]
+    assert not recs[1]["preview"]
+    store = bulk._Store(
+        loaded_bulk.cards + recs, loaded_bulk.by_name, loaded_bulk.by_oracle_id,
+        loaded_bulk.otag_index, loaded_bulk.tag_parents, loaded_bulk.tag_depth,
+        loaded_bulk.as_of, loaded_bulk.tag_descriptions,
+    )
+    monkeypatch.setattr(bulk, "_store", store)
+    names = bulk.commander_names()
+    assert "Zz Preview Commander" in names and "Zz Old Not Legal" not in names
+    assert "Atraxa, Praetors' Voice" in names
+    pool = {r["name"] for r in bulk.color_identity_pool(["W", "U", "B", "R", "G"])}
+    assert "Zz Preview Commander" not in pool
+
+
+def test_all_tags_is_the_sorted_hierarchy(loaded_bulk):
+    tags = bulk.all_tags()
+    assert tags == tuple(sorted(loaded_bulk.tag_parents)) and len(tags) > 1000
