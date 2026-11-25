@@ -1,1 +1,211 @@
-/* Shortlist tray and tile toggle state: placeholder landed by WP-3; WP-6 owns this file. */
+/*
+ * Shortlist tray (WP-6). The DOM is built by static/js/shortlist.js; colours
+ * follow style.css (page #1a1a2e, surface #16213e, border #0f3460, accent
+ * #e94560, text #e0e0e0 / #cdd9f5, muted #7f8aa3).
+ *
+ * Stacking: z-index 90 keeps the tray above page content but below the copy
+ * toast (100), the score tooltip (200) and any modal overlay (card detail).
+ * Layout: position: fixed, so the tray never moves the page; the body gets
+ * bottom padding (set before first paint, at the very end of the page) so the
+ * last card row and the footer can scroll clear of the collapsed tray.
+ */
+
+body.has-shortlist-tray { padding-bottom: 4.5rem; }
+
+/* Lift the shared toast above the collapsed tray so the two never overlap. */
+body.has-shortlist-tray #copy-toast { bottom: 4.25rem; }
+
+.sl-tray {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+  max-width: calc(100vw - 2rem);
+  font-size: 0.85rem;
+  color: #e0e0e0;
+}
+
+/* ── Collapsed: one compact button ── */
+.sl-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  padding: 0.45rem 0.8rem;
+  font: inherit;
+  color: #e0e0e0;
+  background: #16213e;
+  border: 1px solid #e94560;
+  border-radius: 999px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sl-toggle:hover { background: #0f3460; }
+.sl-tray.is-empty .sl-toggle { border-color: #1f4a80; opacity: 0.85; }
+.sl-title { font-weight: bold; color: #e94560; }
+.sl-count {
+  min-width: 1.5rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  background: #e94560;
+  color: #fff;
+  font-weight: bold;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.sl-tray.is-empty .sl-count { background: #0f3460; color: #cdd9f5; }
+.sl-total {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #cdd9f5;
+  font-variant-numeric: tabular-nums;
+}
+.sl-chev { color: #7f8aa3; font-size: 0.8rem; }
+
+/* ── Expanded panel ── */
+.sl-panel {
+  display: flex;
+  flex-direction: column;
+  width: 24rem;
+  max-width: calc(100vw - 2rem);
+  /* Never taller than ~60% of the window (600 px tall -> 360 px); the list scrolls. */
+  max-height: min(60vh, 30rem);
+  padding: 0.75rem;
+  background: #16213e;
+  border: 1px solid #0f3460;
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+.sl-panel[hidden] { display: none; }
+
+.sl-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.sl-tray .sl-heading {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  font-size: 0.95rem;
+  color: #e94560;
+  font-variant-numeric: tabular-nums;
+}
+.sl-scope { flex-basis: 100%; order: 3; font-size: 0.75rem; color: #7f8aa3; }
+.sl-close {
+  padding: 0 0.4rem;
+  font-size: 1.2rem;
+  line-height: 1;
+  color: #cdd9f5;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.sl-close:hover { color: #fff; border-color: #1f4a80; }
+
+.sl-tray .sl-empty { margin: 0 0 0.5rem; color: #cdd9f5; font-size: 0.82rem; line-height: 1.35; }
+.sl-tray .sl-empty[hidden] { display: none; }
+
+.sl-list {
+  list-style: none;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 0 0.5rem;
+  border-top: 1px solid #0f3460;
+}
+.sl-list:empty { display: none; }
+.sl-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.1rem;
+  border-bottom: 1px solid #0f3460;
+}
+.sl-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #e0e0e0;
+  text-decoration: none;
+}
+a.sl-name:hover { color: #fff; text-decoration: underline; }
+.sl-price { flex: none; color: #cdd9f5; font-variant-numeric: tabular-nums; }
+.sl-price.unknown { color: #7f8aa3; font-style: italic; font-size: 0.78rem; }
+.sl-remove {
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  font-size: 1rem;
+  line-height: 1;
+  color: #cdd9f5;
+  background: #0f3460;
+  border: 1px solid #1f4a80;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.sl-remove:hover { background: #e94560; border-color: #e94560; color: #fff; }
+
+.sl-undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  background: #3a2a10;
+  border: 1px solid #e9a045;
+  color: #f5d9a8;
+}
+.sl-undo[hidden] { display: none; }
+
+.sl-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.sl-btn {
+  padding: 0.35rem 0.8rem;
+  font: inherit;
+  font-size: 0.82rem;
+  color: #cdd9f5;
+  background: #0f3460;
+  border: 1px solid #1f4a80;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.sl-btn:hover:not(:disabled) { background: #1f4a80; color: #fff; }
+.sl-btn:disabled { opacity: 0.45; cursor: default; }
+.sl-copy { background: #e94560; border-color: #e94560; color: #fff; font-weight: bold; }
+.sl-copy:hover:not(:disabled) { background: #c73652; border-color: #c73652; }
+.sl-clear { margin-left: auto; }
+.sl-undo-btn { background: #e9a045; border-color: #e9a045; color: #1a1a2e; font-weight: bold; }
+
+.sl-tray button:focus-visible,
+.sl-tray a:focus-visible {
+  outline: 2px solid #e94560;
+  outline-offset: 1px;
+}
+
+.sl-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Narrow windows (tiled beside a deckbuilder): full-width panel, tighter pill. */
+@media (max-width: 760px) {
+  .sl-tray { right: 0.75rem; bottom: 0.75rem; max-width: calc(100vw - 1.5rem); }
+  .sl-panel { width: calc(100vw - 1.5rem); }
+}
