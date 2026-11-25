@@ -9,13 +9,20 @@ import pytest
 
 from services import analysis, bulk, edhrec, scryfall
 from tests.conftest import FakeResponse, copy_bulk_fixtures
-from tests.helpers import edhrec_data
+from tests.helpers import assert_edhrec_page_contract, edhrec_data
 
+# Every recorded EDHRec page: the M1 panel plus the partner pairing.
 SEAM_PAGES = [
+    "vazi-keen-negotiator",
     "atraxa-praetors-voice",
     "the-ur-dragon",
+    "krenko-mob-boss",
     "thrasios-triton-hero-tymna-the-weaver",
 ]
+PANEL_COMMANDERS = {
+    "vazi-keen-negotiator": ["Vazi, Keen Negotiator"],
+    "krenko-mob-boss": ["Krenko, Mob Boss"],
+}
 
 
 def _scoring_set(slug):
@@ -268,7 +275,10 @@ def test_tag_parents_of(loaded_bulk):
     assert bulk.tag_parents_of("no-such-tag-anywhere") == ()
 
 
-def test_tag_description_unknown_is_empty(loaded_bulk):
+def test_tag_description(loaded_bulk):
+    desc = bulk.tag_description("mana-rock")
+    assert desc == loaded_bulk.tag_descriptions["mana-rock"]
+    assert "mana" in desc.lower()
     assert bulk.tag_description("no-such-tag-anywhere") == ""
 
 
@@ -284,7 +294,7 @@ def test_trimmed_record_keeps_rules_text_and_cost(loaded_bulk):
     assert sol["mana_cost"] == "{1}"
     assert "Add {C}{C}" in sol["oracle_text"]
     assert isinstance(sol["edhrec_rank"], int)
-    assert "scryfall_uri" in sol
+    assert sol["scryfall_uri"].startswith("https://scryfall.com/card/")
     # Double-faced: both faces' text joined by a "//" line, costs by " // ".
     esika = bulk.card_record("Esika, God of the Tree")
     front, back = esika["oracle_text"].split("\n//\n")
@@ -324,3 +334,16 @@ def test_live_fallback_card_gains_rank_and_uri(loaded_bulk, fake_http):
     assert card["edhrec_rank"] == 1234
     assert card["scryfall_uri"] == "https://scryfall.com/card/x/1/y"
     assert "oracle_text" not in card
+
+
+# --------------------------------------------------------------------------
+# Panel fixtures
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("slug", sorted(PANEL_COMMANDERS))
+def test_panel_fixture_pages_parse_and_resolve(slug, loaded_bulk):
+    cards = assert_edhrec_page_contract(edhrec_data(slug), PANEL_COMMANDERS[slug])
+    # The bulk sample covers every card on the page.
+    unresolved = [c["name"] for c in cards if bulk.card_record(c["name"]) is None]
+    assert unresolved == []

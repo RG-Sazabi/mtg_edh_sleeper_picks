@@ -18,6 +18,9 @@ EDHREC_PAGES = {
     "thrasios-triton-hero-tymna-the-weaver": (
         "edhrec_thrasios-triton-hero-tymna-the-weaver.json"
     ),
+    # Completes the M1 evaluation panel (Vazi, Atraxa, The Ur-Dragon, Krenko).
+    "vazi-keen-negotiator": "edhrec_vazi-keen-negotiator.json",
+    "krenko-mob-boss": "edhrec_krenko-mob-boss.json",
 }
 PAIRING_REDIRECTS = {
     "tymna-the-weaver-thrasios-triton-hero": "thrasios-triton-hero-tymna-the-weaver"
