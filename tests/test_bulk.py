@@ -380,3 +380,15 @@ def test_preview_commanders_are_offered_in_autocomplete_only(loaded_bulk, monkey
 def test_all_tags_is_the_sorted_hierarchy(loaded_bulk):
     tags = bulk.all_tags()
     assert tags == tuple(sorted(loaded_bulk.tag_parents)) and len(tags) > 1000
+
+
+def test_commander_released_today_but_not_legal_yet_is_in_preview(monkeypatch):
+    """Scryfall keeps a new card not_legal on its release day (2026-11-30)."""
+    today = bulk.date.today().isoformat()
+    card = {
+        "name": "Zz Release Day", "oracle_id": "rd-1", "layout": "normal",
+        "type_line": "Legendary Creature — Human", "released_at": today,
+        "legalities": {"commander": "not_legal"}, "games": ["paper"],
+    }
+    rec = bulk._trim(card)
+    assert rec["preview"] and not rec["commander_legal"]

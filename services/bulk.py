@@ -447,11 +447,12 @@ def _trim(card: dict) -> dict:
         # results and sticker sheets (which it also marks legal). The records
         # stay indexed so card_record() still resolves them by name.
         "commander_legal": legal and not _is_undeckable(card),
-        # In preview: Scryfall marks a card "not_legal" until its release date.
-        # Such a commander is offered in the search autocomplete only (its page
-        # works by slug); it never enters a candidate pool.
+        # In preview: Scryfall marks a card "not_legal" until its release date
+        # (and, as seen on 2026-11-30, still on the release day itself). Such a
+        # commander is offered in the search autocomplete only (its page works
+        # by slug); it never enters a candidate pool.
         "preview": legality == "not_legal"
-        and (card.get("released_at") or "") > date.today().isoformat()
+        and (card.get("released_at") or "") >= date.today().isoformat()
         and not _is_undeckable(card),
         "layout": card.get("layout", ""),
         "can_be_commander": _can_be_commander(card),
