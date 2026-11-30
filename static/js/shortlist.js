@@ -437,7 +437,15 @@
     });
   }
 
-  toggleBtn.addEventListener('click', () => setExpanded(panel.hidden));
+  toggleBtn.addEventListener('click', e => {
+    const opening = panel.hidden;
+    // The panel sits BEFORE the toggle in the DOM (it opens upward), so a
+    // keyboard user tabbing forward would never reach it. When the toggle is
+    // activated from the keyboard (detail === 0), move focus into the panel.
+    const viaKeyboard = e.detail === 0;
+    const target = opening && viaKeyboard ? (list.length ? copyBtn : closeBtn) : null;
+    setExpanded(opening, target);
+  });
   closeBtn.addEventListener('click', () => setExpanded(false, toggleBtn));
   tray.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !panel.hidden) {
