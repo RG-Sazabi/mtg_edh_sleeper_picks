@@ -2,265 +2,201 @@
 
 ## Project Overview
 
-**MTG EDH Sleeper Picks** — a locally hosted Flask web app for Magic: The Gathering players building Commander decks. It replicates the EDHRec commander page, then adds a "Slept On" section that surfaces underplayed cards with high functional overlap to the recommended list, scored via weighted term-frequency analysis of Scryfall oracle tags (otags).
-
-**Workflow summary:**
-1. User searches for a commander by name on the landing page.
-2. App fetches EDHRec data for that commander via PyEDHRec.
-3. For each recommended card, app fetches Scryfall data (otags, price, rarity).
-4. TF analysis: count otag frequency across all recommended cards, weighting each card's contribution by its EDHRec synergy score.
-5. For every card in the commander's color identity (queried from Scryfall), compute a **Buzzword Score** = sum of TF-weighted otag values the card shares with the recommended set.
-6. Display the standard EDHRec card list plus a "Slept On" section of top-N cards by Buzzword Score, filtered by inclusion threshold, price cap, and rarity.
-
-**Deployment:** Flask dev server for local use only.
-
----
+**MTG EDH Sleeper Picks**: a local Flask + Jinja2 + vanilla-JS app for Commander
+deckbuilding. For a commander (or partner pairing, or an Archidekt deck) it shows
+the EDHRec recommendations and a **Slept On** tab: cards in the colour identity
+that match what the commander's decks over-use (oracle tags, optionally types)
+but that its players rarely run. Picks can be opened in a detail view, collected
+in a shortlist and copied as a decklist. Personal use: dev server, no auth, no
+database, no build step.
 
 ## Tech Stack
 
-| Technology | Version | Purpose |
-|---|---|---|
-| Python | 3.12 | Runtime |
-| Flask | 3.x | Web server and routing |
-| Jinja2 | bundled with Flask | HTML templating |
-| pyedhrec | 0.0.2 | Fetch EDHRec commander data |
-| Scryfall API | REST (no key needed) | Card otags, prices (TCGPlayer via Scryfall), rarity, color identity search |
-
-**Scryfall pricing note:** Scryfall card objects include `prices.usd` (TCGPlayer market price). No TCGPlayer API key needed.
-
----
+Python 3.12, Flask 3.x / Jinja2, `requests`. Data: EDHRec JSON pages (direct, no
+key), Scryfall bulk files (local store), Archidekt deck API. Prices are Scryfall's
+`prices.usd` (TCGPlayer). Front end: plain JS, no framework.
 
 ## Commands
 
 ```bash
-# Development — start local Flask server
-python app.py
-
-# Lint / Format
-flake8 .                  # Check for errors
-black .                   # Auto-format
-
-# Tests (offline, ~3 s) and the live canary (real EDHRec/Archidekt/Scryfall)
-python -m pytest
-python -m pytest -m live
+.venv\Scripts\python app.py                 # dev server on :5000 (FLASK_DEBUG=0 disables the reloader)
+.venv\Scripts\python -m flake8 .
+.venv\Scripts\python -m pytest              # offline suite (~2 min)
+.venv\Scripts\python -m pytest -m eval      # scoring gate on the real cache/ (~4 min)
+.venv\Scripts\python -m pytest -m live      # canary against the real services
+.venv\Scripts\python -m tools.eval_scoring --baseline <cumulative overrides> --candidate <flag=value>
 ```
-
----
 
 ## Self-Correction Workflow
 
-After writing or modifying ANY code, always run:
-
-```bash
-flake8 . && python -m py_compile <changed_file>.py && python -m pytest
-```
-
-Read every error. Fix every error. Re-run until the output is clean.
-**Never report a task as complete if lint or type checking fails.**
-
----
+After any code change: `flake8 .`, `python -m py_compile <changed>.py`,
+`python -m pytest`. Fix every error; never report done with a failure. A change
+that alters scoring on purpose regenerates the golden Top 10 in the same commit
+(see Testing).
 
 ## Architecture
 
 ```
-mtg_edh_sleeper_picks/
-├── app.py                  # Flask app — routes only, calls services
-├── services/
-│   ├── edhrec.py           # PyEDHRec calls; returns structured card list
-│   ├── scryfall.py         # Scryfall API calls; otags, prices, color identity search
-│   └── analysis.py         # TF analysis and Buzzword Score computation
-├── templates/
-│   ├── base.html           # Shared layout, nav, CSS links
-│   ├── index.html          # Landing page with search bar
-│   └── commander.html      # Commander page: EDHRec list + Slept On section
-├── static/
-│   ├── css/style.css
-│   └── js/filters.js       # Client-side price/rarity filter logic
-├── tests/                  # pytest suite; recorded fixtures in tests/fixtures/
-├── requirements.txt
-└── memory/                 # Persistent agent memory (do not delete)
+app.py                  # routes only (page, panel, card detail, autocomplete, partners)
+services/
+  pipeline.py           # resolve(view, selection): EDHRec page + bulk pool + model -> cached scored pool, ranking, card dicts
+  selection.py          # the single selection rule (PRD 5.4): score > 0, hide-in-deck, Pauper, price, inclusion cap
+  analysis.py           # pure scoring: ScoringConfig, build_model -> FeatureModel (weights, default_inactive, score, breakdown)
+  tag_policy.py         # tag denylist (DENY_RULES, FUNCTIONAL_EXCEPTIONS, MUST_STAY_FUNCTIONAL), functional parents
+  card_detail.py        # detail view: breakdown and "plays like" comparables (pure over a resolved view)
+  edhrec.py             # EDHRec page fetch + parsing; page cache; redirect stubs (reversed pairings)
+  archidekt.py          # Archidekt deck fetch / parse (deck cache)
+  bulk.py               # local Scryfall bulk store (cards, oracle tags, hierarchy), stale-while-revalidate
+  scryfall.py           # bulk warm-up, card details, thin live /cards/named fallback
+  ttl_cache.py          # in-process TTL/LRU cache with per-key build lock
+tools/
+  loo.py                # leave-one-out evaluation harness (card / cycle hold-outs)
+  eval_scoring.py       # scoring gate CLI, GATE_EXEMPTIONS, flag-evidence check
+  eval_results/         # committed gate reports (one per flag flip) + baseline
+templates/              # base, index, commander, error; partials _card (tile), _stats (Fit / inclusion / price),
+                        # _panel_* (fragments), _card_detail (detail fragment)
+static/js/              # filters.js (panels, URL/cookie state, tooltip, Diagnostics), card-detail.js, shortlist.js, autocomplete.js
+static/css/             # style.css, card-detail.css, shortlist.css
+tests/                  # offline pytest suite; fixtures/ (EDHRec pages, bulk sample, golden Top 10); eval/ (pytest -m eval)
+cache/                  # downloaded Scryfall bulk files (gitignored reference data)
+memory/                 # persistent agent memory (do not delete)
 ```
 
-**Layer rules:**
-- `app.py` — routes only; never contains business logic or API calls directly.
-- `services/edhrec.py` — all PyEDHRec calls; returns plain dicts/lists.
-- `services/scryfall.py` — all Scryfall HTTP calls; handles rate limiting and caching.
-- `services/analysis.py` — pure computation; no I/O, no API calls.
-- Templates — display only; no data transformation.
+**Layer rules:** `app.py` routes only. HTTP lives in `edhrec.py`, `archidekt.py`,
+`bulk.py`, `scryfall.py` (errors become `None` / empty, never raised to a route).
+`analysis.py`, `selection.py`, `tag_policy.py`, `card_detail.py` are pure.
+Templates display only. The client holds **no** scoring, ranking or filter logic:
+it builds queries, swaps server-rendered fragments and keeps UI state (PRD G6).
 
----
+## Routes
+
+| Route | Returns |
+|---|---|
+| `GET/POST /` | landing: commander (+ partner) search or Archidekt deck URL |
+| `GET /commanders.json` | autocomplete names: commander-legal + preview (unreleased) commanders |
+| `GET /partners?name=` | partner eligibility + legal partners |
+| `GET /commander/<slug>` | page; view params `tag budget bracket level include_types deck`, selection params `n price_max pauper incl_cap hide_in_deck mute allow`, `refresh=1` |
+| `GET /commander/<slug>/panel/<slept-on\|edhrec\|deck>` | server-filtered HTML fragment (`Cache-Control: no-store`, `data-ms`) |
+| `GET /commander/<slug>/card/<oracle_id>` | detail fragment (same params; breakdown follows mute/allow) |
+
+A reversed partner slug (EDHRec answers with `{"redirect": ...}`) is redirected one
+hop to the canonical slug with the query string kept. Filters live in the URL and
+the `sleeper_prefs` cookie; mutes / allows in the URL only (kept on Theme change,
+dropped on Level / include-types change).
 
 ## Key Data Structures
 
 ```python
-# Card as passed between services
-{
-  "name": str,
-  "edhrec_synergy": float,      # e.g. 0.42 — from PyEDHRec
-  "edhrec_inclusion": float,    # e.g. 0.34 — fraction of decks (0–1)
-  "otags": list[str],           # e.g. ["ramp", "draw", "removal"]
-  "price_usd": float | None,    # TCGPlayer price via Scryfall
-  "rarity": str,                # "common" | "uncommon" | "rare" | "mythic"
-  "buzzword_score": float,      # computed in analysis.py; 0 for EDHRec cards
-  "image_uri": str,             # Scryfall card image URL
-}
+# Rendered card dict (pipeline): bulk record details plus
+{"name", "oracle_id", "type_line", "otags", "price_usd": float | None, "rarity", "ever_common",
+ "image_uri", "scryfall_uri", "edhrec_rank",
+ "edhrec_inclusion", "edhrec_synergy", "edhrec_has_data": bool,   # no data = "Not on EDHRec page"
+ "edhrec_num_decks", "edhrec_potential_decks", "edhrec_inclusion_floor",
+ "buzzword_score": float,          # raw score (tooltip / detail / Diagnostics only)
+ "fit_pct", "fit_rank", "fit_pool", "fit_vs_rec", "fit_display",   # Fit (primary number)
+ "feature_count", "contrib": [[feature, weight], ...],             # top 5 active contributors
+ "score_norm": "sqrt" | "none", "in_edhrec", "in_deck", "price_unknown", "sections"}
+# Diagnostics row (model.stats): feature, kind, name, support, p_x, p_b, lift, weight,
+#   denied, deny_category, deny_reason, members (identical-carrier group), denied_members
 ```
 
----
+Tile hooks (`_card.html`): `data-oracle-id data-name data-price data-fit data-fit-rank
+data-score data-in-deck data-norm data-contrib data-scryfall-uri`, buttons `.js-detail`,
+`.js-shortlist-toggle`, `.js-copy-name`. `filters.js` fires `sleeper:panel-updated`
+after every swap; other scripts bind by delegation and to that event.
 
-## Feature Spec
+## Slept On Algorithm
 
-### Landing Page (`/`)
-- Search bar: autocomplete or plain text input for commander name.
-- On submit: POST/redirect to `/commander/<slug>`.
-
-### Commander Page (`/commander/<slug>`)
-**EDHRec Section** — mirrors standard EDHRec layout:
-- Cards grouped by category (ramp, draw, removal, etc.).
-- Each card shows: image, name, synergy %, inclusion %, price, rarity.
-
-**Slept On Section:**
-- Top-N cards by Buzzword Score (default N=50, slider to adjust 1–100).
-- Exclusion: cards already in the EDHRec list are not shown here.
-- Inclusion cap filter: exclude cards where `edhrec_inclusion > threshold` (default 10% = 0.10, adjustable slider).
-- Sorted descending by Buzzword Score.
-- Same card display as EDHRec section.
-
-**Filters (apply to both sections):**
-- Price cap: numeric input or slider (e.g., hide cards > $X.XX).
-- Pauper toggle: when ON, show only common-rarity cards.
-
----
-
-## Code Patterns
-
-### Naming Conventions
-- Files: `snake_case.py` for Python, `kebab-case.css/js` for static assets
-- Variables / functions: `snake_case`
-- Constants: `SCREAMING_SNAKE_CASE`
-- URL slugs: `kebab-case` (e.g., `atraxa-praetors-voice`)
-
-### Error Handling
-- Scryfall and PyEDHRec calls should catch HTTP errors and return `None` or empty structures rather than raising to the route.
-- Routes return a user-friendly error page on `None` data, not a 500.
-- Log errors with `app.logger.error(...)` — no bare `print()` in production paths.
-
-### Scryfall Bulk Data (local store)
-- Card attributes, oracle tags, and the color-identity pool are served from a **local bulk store** (`services/bulk.py`), not per-request HTTP. On first use it reads Scryfall's `/bulk-data` listing and downloads the **gzip JSON-Lines** files from each entry's `jsonl_download_uri` (Scryfall no longer publishes `download_uri` / plain `.json`): `default_cards` (~81 MB compressed) and `oracle_tags` (~6 MB) to `cache/default-cards.jsonl.gz` / `cache/oracle-tags.jsonl.gz`, kept compressed. Scryfall's `updated_at` per file is recorded in `cache/bulk-meta.json`; legacy `.json` files are deleted after a successful replacement. Parsing is stdlib `gzip` + `json.loads` line by line (no `ijson`): fresh install ~12 s (incl. download), warm start ~8 s, peak process memory ~95 MB.
-- Files refresh when older than 24h via **stale-while-revalidate**: a stale-but-present file is parsed and served immediately while a background thread re-downloads and rebuilds. All indices live on one `_Store` object built in locals and published with a single reference swap, so readers never see a half-built index; derived memos (commander names, partner pools, tag ancestors) live on the store. A build with too few cards/tags or a corrupt file is never published. If the first load fails the store stays unloaded with status `error` (retried at most every 5 min); a failed background refresh keeps the old data and sets `last_refresh_failed`. `bulk.snapshot_info()` (pure, never loads) drives the "Card data as of YYYY-MM-DD" footer in `base.html`, which turns into a warning when loading failed, the refresh failed, or the snapshot is >3 days old.
-- `commander_legal` on a record means "can go in a Commander deck": Scryfall legality minus meld results and sticker sheets. `color_identity_pool` also drops basic lands (they still resolve via `card_record`). `price_usd` is the cheapest non-foil paper printing (excluding digital/memorabilia/gold-border/oversized) and `ever_common` is True when any such printing is common; `rarity` stays the displayed printing's.
-- We use `default_cards` (every paper printing) rather than `oracle_cards` (one printing per card) so each card renders its **cleanest standard printing**. `oracle_cards`' "most recent recognizable" pick is a borderless/full-art/Un-set/art-series version for ~12% of cards (often missing the normal frame or rules text). `bulk._printing_penalty` ranks printings; we keep the lowest-penalty one per oracle id, tie-broken toward high-res + newest. Do not switch back to `oracle_cards`.
-- `cache/` is downloaded **reference data** (the full Scryfall catalog), intentionally persisted to disk and gitignored. This is distinct from per-request response caching — the earlier "no disk cache" guidance does not apply to the bulk store.
-- After warm-up, a commander lookup makes **only** EDHRec calls plus pure local computation. The thin live `/cards/named` fallback in `services/scryfall.py` (0.15s sleep, 429 backoff) only fires for a name absent from the bulk snapshot; misses are negative-cached for 30 min, one request spends at most ~10 s in fallback lookups, and giving up on a 429 pauses the fallback for 60 s.
-
----
-
-## Slept On Algorithm (reference)
-
-Feature-lift model — Ferrone (2026), "Feature-Based Card Scoring for Commander
-Recommendations". A *feature* is a card type, subtype, or oracle tag. We score how
-much the commander over-uses each feature versus its color-identity baseline, then
-sum those log-lifts across the features a candidate carries.
+Feature-lift model (Ferrone 2026). Features: `otag:*` (capped to the Level: Broad 2,
+Balanced 3, Fine 4 hierarchy depth) and, with include-types, `type:*` / `sub:*`.
 
 ```
-1. edhrec_cards = PyEDHRec cards for commander (each has inclusion + synergy)
-2. For each card, features = {type:*, sub:*, otag:*} from type_line + bulk otags
-3. Baseline trick: i_{c,B(X)} = edhrec_inclusion - edhrec_synergy   (no extra fetch;
-   EDHRec synergy is defined as inclusion minus the color-identity baseline)
-4. For each feature f over the recommended cards carrying f:
-     P_X(f) = mean(edhrec_inclusion)            # commander's decks
-     P_B(f) = mean(edhrec_inclusion - synergy)  # color-identity baseline
-     lift[f] = log(P_X(f) / P_B(f))             # skip features with support < 3
-     weight[f] = P_X(f) * lift[f]               # inclusion-weighted (KL term)
-5. color_pool = all commander-legal cards in color identity (local bulk filter)
-6. For each card in color_pool not in edhrec_cards (and not the commander itself):
-     buzzword_score = sum(weight[f] for f in features(card) if f in weight)
-7. Sort color_pool by buzzword_score desc, keep score > 0
-8. Apply filters: inclusion cap, price cap, pauper toggle; return top N
+estimation set = commander's EDHRec cards (deck cards forced to inclusion 1 with ?deck=), basics excluded
+baseline per card: b = max(inclusion - synergy, eps)
+per feature f (support n >= 3), shrunk with kappa = 2 pseudo-cards at the page means:
+  P_X = (sum incl + k*i_bar) / (n + k);  P_B = (sum b + k*b_bar) / (n + k)
+  weight[f] = P_X * log(P_X / P_B)
+identical-carrier features collapse into one group (one weight, counted once)
+denied tags (tag_policy) stay weighted but are off by default (model.default_inactive)
+score(card) = sum(active group weights carried) / sqrt(k), k = active groups carried
+Fit = percentile / rank of the score in the colour-identity pool; Slept On = selection rule over the ranking
 ```
 
-Important — feature contributions are **inclusion-weighted** (`weight[f] = P_X(f) *
-log(P_X(f)/P_B(f))`, a pointwise KL term). The raw log-lift is scale-invariant, so
-without this weight a niche feature carried by a few low-inclusion cards counts as
-much as a core theme — which made cards stacking many fringe tags (planeswalkers,
-multi-subtype legends) run away with inflated, nonsensical scores. The weight makes
-a feature matter only if the commander both over-uses it *and* actually plays it
-often. `buzzword_score` (field name kept for template/JS compatibility) holds the
-summed weighted lift. Scores are **not comparable across commanders**: the scale
-tracks how far the commander's decks diverge from its color identity (top score
-~0.8–1.0 for Atraxa, ~5–8 for typal or tightly themed commanders such as
-The Ur-Dragon or Krenko).
+Final config: `ScoringConfig(apply_denylist=True, exclude_basics_from_estimation=True,
+inherit_functional_parents=True, collapse_identical=True, shrinkage_kappa=2.0,
+length_norm="sqrt")` (`analysis.DEFAULT_CONFIG`). `analysis.LEGACY_CONFIG` (=
+`ScoringConfig()`) is the original plain-sum model; the legacy wrappers
+(`compute_feature_*`, `score_card(s)`, `score_breakdown`) always use it. Effective
+inactive set = `(default_inactive - allow) | mute`; mutes act per member of a
+group (the Diagnostics checkbox sends every member). Raw scores are not
+comparable across commanders (Atraxa ~0.2, typal commanders ~1.5-2); Fit is.
 
----
+## Scoring Gate (rule)
+
+No `DEFAULT_CONFIG` change without evidence: run `tools.eval_scoring` with
+`--baseline` set to the previous cumulative config written out explicitly
+(otherwise baseline = candidate) and the flag as `--candidate`; commit the report
+from `tools/eval_results/` with the flip, one commit per flag. A candidate passes
+when pooled top-1% and top-5% recall do not drop and no commander loses more
+than 3 held-out cards (`GATE_TOLERANCE_CARDS`). `tests/test_loo.py::
+test_flipped_default_flags_have_passing_reports` enforces it: each flipped flag
+needs a passing report that tests that flag, or an entry in
+`eval_scoring.GATE_EXEMPTIONS` plus a committed report. The only exemption is the
+tag denylist (customer decision 2026-11-25). Evaluation results 2026-11-25:
+original 61/119 (card) / 56/115 (cycle) -> shipped 83/135 / 82/132 of 252 held-out cards.
+
+## Shortlist
+
+Client only (`shortlist.js`), `localStorage` key
+`sleeper:shortlist:v1:<data-commander-key>:<deck id or none>`, value
+`{"v": 1, "items": [{oracle_id, name, price_usd, scryfall_uri, fit_pct, added_at, cut: null}]}`
+(`cut` reserved for M2). Tray: count, total (`+ N unpriced`), remove, clear with
+undo, "Copy as decklist" (`1 Name` lines). API `window.SleeperShortlist`
+(`has add remove toggle items clear undoClear toDecklist idOf`), event
+`sleeper:shortlist-changed`. The detail dialog's button uses the tile's button or
+the API and mirrors every change.
+
+## Scryfall Bulk Store
+
+`services/bulk.py` downloads `default_cards` and `oracle_tags` gzip JSON Lines
+(`jsonl_download_uri`) into `cache/`, keeps the cleanest printing per oracle id
+(`_printing_penalty`; do not switch to `oracle_cards`), and refreshes files older
+than 24 h stale-while-revalidate (one `_Store` published by reference swap; a bad
+build is never published). `commander_legal` = Scryfall legality minus meld results
+and sticker sheets; `preview` = not legal only because unreleased (autocomplete
+only, never in a pool). `price_usd` = cheapest paper non-foil; `ever_common` = any
+common printing. The footer shows the snapshot date. After warm-up a commander
+page makes only EDHRec requests.
 
 ## Testing
 
-- `python -m pytest` runs the offline suite in `tests/` (no network, never touches
-  `cache/`). It blocks real HTTP, serves recorded EDHRec / Archidekt / Scryfall
-  responses from `tests/fixtures/`, and points the bulk store at a ~3.4k-card
-  gzip JSON-Lines sample in `tests/fixtures/bulk/` (with the store's size floors
-  lowered for the sample). It locks in the EDHRec parsing contract and
-  `contract_problems`, slugs, Archidekt's first-category rule, the bulk loader
-  (JSONL download URI, refusing empty/truncated builds, pool exclusions, prices),
-  scoring (incl. a golden Atraxa Top 10) and Flask smoke tests.
-- `python -m pytest -m live` is the canary: the same contract assertions against
-  the real services (four requests). Run it when an upstream change is suspected;
-  it is deselected by default.
-- Re-record fixtures with `python tests/build_fixtures.py fetch` / `bulk` (needs a
-  populated `cache/`), then regenerate the golden Top 10 deliberately with
-  `UPDATE_GOLDEN=1 python -m pytest tests/test_scoring.py -k golden` and review
-  the diff. A changed golden list is a behaviour change, not noise.
-- Manual smoke test: run `python app.py`, search for "Atraxa, Praetors' Voice",
-  verify both sections render with data and the footer shows today's data date.
+- `python -m pytest`: offline; fake HTTP serving `tests/fixtures/`, bulk sample of
+  ~3.4k cards. Golden Atraxa Top 10 (`tests/fixtures/golden_top10_atraxa.json`,
+  scored through `DEFAULT_CONFIG`): regenerate deliberately with
+  `set UPDATE_GOLDEN=1 && python -m pytest tests/test_scoring.py -k golden` and
+  review the diff.
+- `pytest -m eval`: `DEFAULT_CONFIG` passes the gate against the committed
+  baseline on the real `cache/`; `pytest -m live`: upstream contract canary.
+- Browser checks: Playwright with system Edge (no JS test runner). Panel
+  commanders: Atraxa, The Ur-Dragon, Krenko, Vazi; plus Thrasios + Tymna
+  (`?deck=1727139`) and Esika (double-faced).
 
----
+## Code Patterns
 
-## Validation Sequence
-
-Run after every implementation task:
-
-```bash
-flake8 .
-python -m py_compile app.py services/edhrec.py services/scryfall.py services/analysis.py services/bulk.py services/archidekt.py
-python -m pytest
-```
-
-Fix all errors before marking done. When a change alters scoring on purpose,
-regenerate the golden Top 10 (see Testing) in the same commit.
-
----
+snake_case Python, kebab-case static files, SCREAMING_SNAKE constants, kebab-case
+slugs. Log with `app.logger` / module loggers, never `print()`. Routes render a
+friendly error page or error fragment (`data-error`), never a 500.
 
 ## Memory System
 
-Project-level persistent memory is stored in `memory/`. At the start of each session,
-check `memory/MEMORY.md` for relevant prior context.
-
-| File | Contains |
-|---|---|
-| `memory/MEMORY.md` | Index of all memory entries |
-| `memory/user_profile.md` | Role and working preferences |
-| `memory/feedback.md` | Corrections and confirmed approaches |
-| `memory/project_context.md` | Decisions, goals, constraints, active work |
-| `memory/references.md` | External systems — APIs, docs |
-
----
-
-## Key Files
-
-| File | Purpose |
-|---|---|
-| `CLAUDE.md` | This file — agent rules |
-| `CODEBASE-GUIDE.md` | Architecture deep-dive (load on demand) |
-| `memory/MEMORY.md` | Persistent memory index |
-| `.agents/PRDs/` | Generated PRDs |
-| `.agents/plans/` | Generated implementation plans |
-
----
+Check `memory/MEMORY.md` at session start (`user_profile.md`, `feedback.md`,
+`project_context.md`, `references.md`).
 
 ## Notes
 
-- PyEDHRec 0.0.2 is an unofficial library. If it breaks, check its source and fall back to direct EDHRec JSON endpoints.
-- EDHRec renames JSON fields without notice: in July 2026 the cardview deck count `inclusion` became `num_decks` (issue #47), silently zeroing every `edhrec_inclusion` and emptying Slept On. `edhrec._inclusion_from_cardview` reads `num_decks` with `inclusion` as fallback. If Slept On goes empty again with no exceptions, diff a raw cardview's keys against what `services/edhrec.py` reads first.
-- Scryfall `search?q=otag:X+id<=COLOR` is the query pattern for color-identity + otag filtering.
-- The "Slept On" section is the core differentiator of this app. Keep its logic in `services/analysis.py` and well-commented.
-- Personal use only — no auth, no user accounts, no scalability concerns.
+- EDHRec renames JSON fields without notice (July 2026: cardview `inclusion` ->
+  `num_decks`). If Slept On goes empty with no errors, diff a raw cardview's keys
+  against `services/edhrec.py` first.
+- `tag_policy.unmatched_rules()` is logged at startup: a warning means a Scryfall
+  tag rename silently disabled a deny rule.
+- PRDs and plans: `.agents/PRDs/`, `.agents/plans/` (M1: `prd-m1-trustworthy-picks.md`).

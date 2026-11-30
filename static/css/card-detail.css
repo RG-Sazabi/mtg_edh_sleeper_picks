@@ -1,0 +1,267 @@
+/*
+ * Card detail overlay (WP-5). Self-contained: the dialog is created by
+ * static/js/card-detail.js and the body is templates/_card_detail.html. Colours
+ * follow style.css (page #1a1a2e, panels #16213e, borders #0f3460, accent
+ * #e94560, text #e0e0e0, muted #aaa, kind-* badges); style.css is not edited.
+ */
+
+html.cd-open { overflow: hidden; }
+
+/* ── Dialog shell ── */
+.cd-dialog {
+  /* Fill the viewport up to a comfortable size; the dialog itself scrolls, so
+     a short window never clips the content. */
+  width: min(1100px, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #16213e;
+  color: #e0e0e0;
+  border: 1px solid #0f3460;
+  border-radius: 10px;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.6);
+}
+.cd-dialog::backdrop { background: rgba(8, 10, 24, 0.78); }
+.cd-dialog:focus { outline: none; }
+
+.cd-shell { min-height: 100%; }
+
+.cd-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.75rem;
+  background: #16213e;
+  border-bottom: 1px solid #0f3460;
+}
+.cd-position { flex: 1; color: #aaa; font-size: 0.8rem; }
+.cd-close { margin-left: auto; }
+
+.cd-tool,
+.cd-btn {
+  padding: 0.3rem 0.65rem;
+  font: inherit;
+  font-size: 0.82rem;
+  color: #cdd9f5;
+  background: #0f3460;
+  border: 1px solid #1f4a80;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.cd-tool:hover:not(:disabled),
+.cd-btn:hover:not(:disabled) { background: #1f4a80; color: #fff; }
+.cd-tool:disabled,
+.cd-btn:disabled { opacity: 0.45; cursor: default; }
+.cd-btn[aria-pressed="true"] { background: #e94560; border-color: #e94560; color: #fff; }
+.cd-dialog :focus-visible { outline: 2px solid #e94560; outline-offset: 2px; }
+.cd-dialog #cd-title:focus { outline: none; }
+.cd-dialog #cd-title:focus-visible { outline: 2px solid #e94560; }
+
+.cd-content { padding: 1rem 1.25rem 1.25rem; }
+
+/* ── Loading / error ── */
+.cd-loading p,
+.cd-error p { color: #aaa; margin: 0.6rem 0 0; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.cd-error h2 { color: #f0a0ae; }
+.cd-loading .spinner {
+  display: inline-block;
+  width: 0.9rem;
+  height: 0.9rem;
+  border: 2px solid #3d5a8a;
+  border-top-color: #e94560;
+  border-radius: 50%;
+  animation: cd-spin 0.8s linear infinite;
+}
+@keyframes cd-spin { to { transform: rotate(360deg); } }
+
+/* ── Layout: image left, details right; one column on narrow screens ── */
+.cd-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+@media (max-width: 760px) {
+  .cd-layout { grid-template-columns: minmax(0, 1fr); }
+  .cd-media { max-width: 360px; margin: 0 auto; }
+}
+
+.cd-media { display: flex; flex-direction: column; gap: 0.5rem; align-items: stretch; }
+.cd-image {
+  display: block;
+  width: 100%;
+  max-width: 488px;
+  height: auto;
+  aspect-ratio: 488 / 680;
+  border-radius: 4.75% / 3.5%;
+  background: #0f3460;
+}
+.cd-image[hidden] { display: none; }
+.cd-image-missing { display: flex; align-items: center; justify-content: center; color: #aaa; }
+.cd-note { font-size: 0.78rem; color: #aaa; margin: 0; }
+
+.cd-main { min-width: 0; display: flex; flex-direction: column; gap: 0.85rem; }
+
+.cd-head h2 { color: #e94560; font-size: 1.45rem; line-height: 1.2; margin: 0; }
+.cd-badges { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.35rem; }
+.cd-badge {
+  font-size: 0.66rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.1rem 0.4rem;
+  border-radius: 3px;
+  border: 1px solid transparent;
+}
+.cd-badge-deck { color: #b8ece4; background: #1d4a44; border-color: #2f7a70; }
+.cd-badge-edhrec { color: #f0d9a0; background: #4a3d1d; border-color: #7a652f; }
+.cd-badge-off { color: #aaa; background: #1a1a2e; border-color: #0f3460; }
+.cd-badge-commander { color: #fff; background: #e94560; }
+
+/* ── Rules text ── */
+.cd-faces { display: flex; flex-direction: column; gap: 0.6rem; }
+.cd-face {
+  background: #1a1a2e;
+  border: 1px solid #0f3460;
+  border-radius: 6px;
+  padding: 0.6rem 0.75rem;
+}
+.cd-face-name { font-size: 0.95rem; color: #e0e0e0; margin: 0 0 0.25rem; }
+.cd-face-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  padding-bottom: 0.35rem;
+  margin-bottom: 0.4rem;
+  border-bottom: 1px solid #0f3460;
+}
+.cd-type { font-weight: 600; font-size: 0.88rem; }
+.cd-cost { display: inline-flex; gap: 2px; flex-wrap: wrap; }
+.cd-sym {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35em;
+  height: 1.35em;
+  padding: 0 0.2em;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #1a1a2e;
+  background: #cfc9b8;
+  border-radius: 999px;
+}
+.cd-text {
+  white-space: pre-line;
+  line-height: 1.45;
+  font-size: 0.9rem;
+  color: #e0e0e0;
+  margin: 0;
+}
+.cd-text-empty { color: #aaa; font-style: italic; }
+
+/* ── Stats and actions ── */
+.cd-stats { display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; font-size: 0.85rem; color: #ccc; }
+.cd-stats .stat { white-space: nowrap; }
+.cd-raw { color: #aaa; }
+
+.cd-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.cd-link {
+  font-size: 0.82rem;
+  color: #8fb8ff;
+  padding: 0.3rem 0.2rem;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.cd-link:hover { color: #fff; }
+.cd-link::after { content: " \2197"; font-size: 0.75em; }
+
+/* ── Sections ── */
+.cd-section h3 { font-size: 1rem; color: #e94560; margin: 0 0 0.35rem; }
+.cd-summary { font-size: 0.84rem; color: #aaa; margin: 0 0 0.5rem; }
+.cd-summary strong { color: #e0e0e0; }
+.cd-empty { font-size: 0.85rem; color: #aaa; margin: 0; }
+
+/* Breakdown table */
+.cd-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.cd-table th {
+  text-align: left;
+  font-weight: 600;
+  color: #aaa;
+  border-bottom: 1px solid #0f3460;
+  padding: 0.25rem 0.4rem;
+}
+.cd-table td { padding: 0.3rem 0.4rem; border-bottom: 1px solid #1f2a4d; vertical-align: top; }
+.cd-table .cd-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cd-row-off td { color: #7d8199; }
+.cd-row-off .cd-feature-name { text-decoration: line-through; }
+.cd-state { white-space: nowrap; font-size: 0.76rem; color: #aaa; }
+.cd-kind {
+  display: inline-block;
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  padding: 0 0.3rem;
+  margin-right: 0.3rem;
+  border-radius: 3px;
+  vertical-align: 1px;
+}
+.cd-kind-type { background: #2b3a67; color: #cdd9f5; }
+.cd-kind-sub { background: #4a2b67; color: #e6cdf5; }
+.cd-kind-otag { background: #2b674a; color: #cdf5e0; }
+.cd-feature-name { font-weight: 600; overflow-wrap: anywhere; }
+.cd-desc { display: block; color: #9aa0b8; font-size: 0.76rem; margin-top: 0.1rem; }
+
+.cd-unweighted { margin-top: 0.5rem; font-size: 0.8rem; color: #aaa; }
+.cd-unweighted summary { cursor: pointer; }
+.cd-unweighted p { margin: 0.4rem 0 0; display: flex; flex-wrap: wrap; gap: 0.25rem; }
+
+.cd-chip {
+  display: inline-block;
+  font-size: 0.72rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  background: #0f3460;
+  color: #cdd9f5;
+  overflow-wrap: anywhere;
+}
+.cd-chip-w { color: #8fd4b0; font-variant-numeric: tabular-nums; }
+.cd-chip-more { background: transparent; border: 1px dashed #1f4a80; cursor: help; }
+
+/* Plays like */
+.cd-comparables { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.cd-comparable {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  background: #1a1a2e;
+  border: 1px solid #0f3460;
+  border-radius: 6px;
+  padding: 0.45rem;
+}
+.cd-thumb { width: 73px; height: auto; aspect-ratio: 488 / 680; border-radius: 4px; flex: none; background: #0f3460; }
+.cd-comparable-body { min-width: 0; display: flex; flex-direction: column; gap: 0.25rem; align-items: flex-start; }
+.cd-comparable-name {
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: #e0e0e0;
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+}
+button.cd-comparable-name { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+button.cd-comparable-name:hover { color: #e94560; }
+.cd-comparable-meta { font-size: 0.78rem; color: #aaa; }
+.cd-shared { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+
+.cd-derivation { display: block; margin-top: 0.25rem; font-size: 0.85em; opacity: 0.85; }
+.cd-also { font-style: italic; }

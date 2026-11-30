@@ -397,6 +397,38 @@ nav.tabs {
   color: #999;
 }
 
+/* ── Stat lines (templates/_stats.html, WP-4) ── */
+/* Fit is the primary number: brighter and a touch larger than the rest. */
+.card-info .stat-fit { font-size: 0.76rem; color: #f2c6cf; line-height: 1.25; }
+.card-info .stat-fit b { color: #ff8fa3; font-weight: 700; }
+.card-info .stat-fit .fit-label {
+  font-size: inherit;
+  color: #aac4e8;
+  font-weight: 600;
+}
+.card-info .stat-inclusion { line-height: 1.3; }
+.card-info .stat-inclusion.no-data { color: #b9a77a; }
+.card-info .stat small { font-size: 0.66rem; color: #7f8aa3; }
+.card-info .stat .stat-rank { display: block; }
+
+/* Header: how many decks the EDHRec page rests on. */
+.sample-line { font-size: 0.85rem; color: #aab3c8; margin: -0.25rem 0 0.5rem; }
+.sample-line strong { color: #e0e0e0; }
+.sample-note { color: #7f8aa3; }
+.sample-chip {
+  display: inline-block;
+  margin-left: 0.3rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #f0d9a0;
+  background: #5a4320;
+}
+.tab-intro { font-size: 0.88rem; max-width: 70rem; }
+
 /* "In EDHRec list" badge — a Slept On pick that's actually a recommended card
    (shown only because its inclusion is under the cap), so not a true sleeper. */
 .card-info .edhrec-badge {
@@ -433,7 +465,7 @@ nav.tabs {
   display: none;
   position: fixed;
   z-index: 200;
-  max-width: 240px;
+  max-width: 280px;
   pointer-events: none;
   padding: 0.4rem 0.5rem;
   background: #0f3460;
@@ -445,7 +477,15 @@ nav.tabs {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 .score-tooltip.visible { display: block; }
+.score-tooltip .tip-head {
+  margin-bottom: 0.35rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid #1f4a80;
+}
+.score-tooltip .tip-line { display: block; color: #cdd9f5; }
+.score-tooltip .tip-line + .tip-line { margin-top: 0.15rem; }
 .score-tooltip strong { display: block; margin-bottom: 0.2rem; color: #aac4e8; }
+.score-tooltip .tip-note { display: block; margin-bottom: 0.25rem; font-size: 0.72rem; color: #8fa6cc; }
 .score-tooltip .tip-row { display: flex; align-items: center; gap: 0.3rem; }
 .score-tooltip .tip-val {
   margin-left: auto;
@@ -453,9 +493,112 @@ nav.tabs {
   color: #e0e0e0;
 }
 
-/* ── Hidden state (toggled by filters.js) ── */
-.card-item.hidden { display: none; }
-.hidden-section { display: none; }
+/* ── Tile controls (Details / shortlist / copy name; hooks in _card.html) ── */
+.card-actions {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.35rem 0.5rem 0;
+}
+.card-action {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0.2rem 0.25rem;
+  font-size: 0.68rem;
+  line-height: 1.2;
+  color: #cdd9f5;
+  background: #0f3460;
+  border: 1px solid #1f4a80;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.card-action:hover { background: #1f4a80; color: #fff; }
+.card-action:focus-visible,
+.tab-btn:focus-visible,
+.retry-btn:focus-visible {
+  outline: 2px solid #e94560;
+  outline-offset: 1px;
+}
+.card-action[aria-pressed="true"] { background: #e94560; border-color: #e94560; color: #fff; }
+.card-item:focus-within { border-color: #e94560; }
+
+/* Reserve the card image's box before it loads (lazy images otherwise start at
+   0 px tall), so swapping a panel never shifts the page. */
+.card-item img { aspect-ratio: 488 / 680; object-fit: cover; background: #0f3460; }
+
+/* ── Panel counts, loading and error states ── */
+.section-count {
+  flex-basis: 100%;
+  margin: -0.25rem 0 0;
+  font-size: 0.8rem;
+  color: #7f8aa3;
+}
+.panel-count { font-size: 0.85rem; color: #7f8aa3; margin-bottom: 0.5rem; }
+.empty-note { color: #cdd9f5; font-style: italic; }
+
+.panel-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.25rem 0 0.75rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  background: #16213e;
+  border: 1px solid #0f3460;
+  color: #cdd9f5;
+}
+.panel-status[hidden] { display: none; }
+.panel-status.error { background: #3a1020; border-color: #e94560; color: #f5c6d0; }
+.retry-btn {
+  padding: 0.2rem 0.7rem;
+  font-size: 0.8rem;
+  color: #fff;
+  background: #e94560;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+/* Fade the stale list only if the request takes a moment, so fast swaps don't flicker. */
+.tab-panel .panel-body { transition: opacity 0.15s ease 0.12s; }
+.tab-panel.is-loading .panel-body { opacity: 0.45; }
+.spinner {
+  width: 0.9rem;
+  height: 0.9rem;
+  border: 2px solid #3d5a8a;
+  border-top-color: #e94560;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ── Diagnostics: denied (off by default) and collapsed rows (WP-2b fields) ── */
+.table-scroll { overflow-x: auto; }
+.deny-badge {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0.02rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #f0d9a0;
+  background: #5a4320;
+}
+.deny-reason,
+.members { display: block; font-size: 0.72rem; color: #8a8fa3; }
+.members .member-off { font-style: italic; }
+
+/* ── Narrow windows (the page is often tiled beside a deckbuilder) ── */
+@media (max-width: 760px) {
+  main { padding: 1rem 0.75rem; }
+  #controls { gap: 0.6rem 1rem; }
+  #slept-on-controls { gap: 0.6rem 1rem; }
+  nav.tabs { flex-wrap: wrap; }
+  .tab-btn { padding: 0.5rem 0.8rem; }
+  h1 { font-size: 1.5rem; }
+}
 
 /* ── Error page ── */
 .error-page { text-align: center; padding: 4rem 1rem; }

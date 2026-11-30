@@ -17,7 +17,9 @@ the standard library, so parsing memory stays bounded by the indices we keep.
 Concurrency: every index lives on one ``_Store`` object. A (re)build fills a new
 ``_Store`` in locals and publishes it with a single reference assignment, so a
 reader that grabbed ``_store`` always sees one complete, consistent snapshot —
-never a half-cleared index during a background refresh.
+never a half-cleared index during a background refresh. Each published snapshot
+carries a generation number (``store_generation()``) that callers use to key
+derived caches.
 
 We use ``default_cards`` (every paper printing) rather than ``oracle_cards`` (one
 printing per card) so we can pick the cleanest *standard* printing for each card.
@@ -38,7 +40,7 @@ import re
 import threading
 import time
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import requests
 
@@ -112,6 +114,7 @@ class _Store:
         tag_parents: dict[str, list[str]] | None = None,
         tag_depth: dict[str, int] | None = None,
         as_of: str | None = None,
+        tag_descriptions: dict[str, str] | None = None,
     ):
         self.cards = cards or []
         self.by_name = by_name or {}
@@ -121,10 +124,14 @@ class _Store:
         # (slugs are unique in the bulk).
         self.tag_parents = tag_parents or {}  # slug -> parent slugs (DAG edges)
         self.tag_depth = tag_depth or {}  # slug -> depth (root = 1)
+        self.tag_descriptions = tag_descriptions or {}  # slug -> description
         self.as_of = as_of  # Scryfall `updated_at` of default_cards (ISO 8601)
         self.commander_names: list[str] | None = None
         self.partner_pools: dict[str, list[str]] | None = None
         self.ancestors: dict[tuple[str, int], frozenset[str]] = {}
+        # Set by _publish: 0 until published (the initial empty store), then
+        # 1, 2, ... — exactly one step per published build.
+        self.generation = 0
 
 
 # The live snapshot. Readers take one reference (``store = _store``) and use it
@@ -141,6 +148,9 @@ _state = "empty"
 _last_error = ""
 _last_refresh_failed = False
 _last_failed_attempt = 0.0
+# Last generation number stamped by _publish.
+_generation = 0
+_generation_lock = threading.Lock()
 
 
 def _bulk_path(kind: str) -> str:
@@ -393,11 +403,31 @@ def _is_playable_paper(card: dict) -> bool:
     )
 
 
+def _oracle_text(card: dict) -> str:
+    """Rules text of every face, faces joined with a ``//`` line (single-faced
+    cards: the card's own text)."""
+    faces = card.get("card_faces")
+    if faces:
+        return "\n//\n".join(face.get("oracle_text") or "" for face in faces)
+    return card.get("oracle_text") or ""
+
+
+def _mana_cost(card: dict) -> str:
+    """Printed mana cost: the card's own field (split / adventure cards already
+    carry "{1}{U} // {3}{R}"), else the faces' costs joined the same way
+    (transform / modal DFCs, whose top level has no ``mana_cost``)."""
+    if card.get("mana_cost") is not None:
+        return card["mana_cost"]
+    faces = card.get("card_faces") or []
+    return " // ".join(face.get("mana_cost") or "" for face in faces)
+
+
 def _trim(card: dict) -> dict:
     # price_usd / ever_common are overwritten in _build_card_index with values
     # aggregated across every paper printing of the card.
     price_raw = (card.get("prices") or {}).get("usd")
-    legal = (card.get("legalities") or {}).get("commander") == "legal"
+    legality = (card.get("legalities") or {}).get("commander")
+    legal = legality == "legal"
     partner_kind, partner_detail = _partner_kind(card)
     return {
         "name": card.get("name", ""),
@@ -409,10 +439,21 @@ def _trim(card: dict) -> dict:
         "ever_common": card.get("rarity") == "common",
         "image_uri": _image_uri(card),
         "edhrec_rank": card.get("edhrec_rank"),
+        # Read on demand (card detail); never copied onto card dicts.
+        "oracle_text": _oracle_text(card),
+        "mana_cost": _mana_cost(card),
+        "scryfall_uri": card.get("scryfall_uri", ""),
         # "Can be put in a Commander deck": Scryfall's legality, minus meld
         # results and sticker sheets (which it also marks legal). The records
         # stay indexed so card_record() still resolves them by name.
         "commander_legal": legal and not _is_undeckable(card),
+        # In preview: Scryfall marks a card "not_legal" until its release date
+        # (and, as seen on 2026-11-30, still on the release day itself). Such a
+        # commander is offered in the search autocomplete only (its page works
+        # by slug); it never enters a candidate pool.
+        "preview": legality == "not_legal"
+        and (card.get("released_at") or "") >= date.today().isoformat()
+        and not _is_undeckable(card),
         "layout": card.get("layout", ""),
         "can_be_commander": _can_be_commander(card),
         "partner_kind": partner_kind,
@@ -423,21 +464,27 @@ def _trim(card: dict) -> dict:
 
 def _build_otag_index(
     path: str,
-) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, int]]:
+) -> tuple[
+    dict[str, list[str]], dict[str, list[str]], dict[str, int], dict[str, str]
+]:
     """
     Stream the oracle-tags bulk into {oracle_id -> [tag slug, ...]} and, in the
     same pass, build the slug-keyed tag hierarchy (parent edges + depth) from
     each tag's ``parent_ids``. Hierarchy ids are translated to slugs (unique in
     the bulk) so the public accessors stay slug-based like the rest of the app.
-    Returns ``(otag_index, tag_parents, tag_depth)``; raises on a corrupt file.
+    Returns ``(otag_index, tag_parents, tag_depth, tag_descriptions)``; raises on
+    a corrupt file.
     """
     index: dict[str, list[str]] = defaultdict(list)
     id_to_slug: dict[str, str] = {}
     id_to_parents: dict[str, list[str]] = {}
+    descriptions: dict[str, str] = {}
     for tag_obj in _iter_jsonl(path):
         slug = tag_obj.get("slug", "")
         if not slug:
             continue
+        if tag_obj.get("description"):
+            descriptions[slug] = tag_obj["description"]
         tag_id = tag_obj.get("id", "")
         if tag_id:
             id_to_slug[tag_id] = slug
@@ -454,7 +501,7 @@ def _build_otag_index(
         parents[slug] = [
             id_to_slug[p] for p in id_to_parents.get(tag_id, []) if p in id_to_slug
         ]
-    return dict(index), parents, _compute_tag_depths(parents)
+    return dict(index), parents, _compute_tag_depths(parents), descriptions
 
 
 def _compute_tag_depths(tag_parents: dict[str, list[str]]) -> dict[str, int]:
@@ -608,7 +655,7 @@ def _build_store() -> _Store:
             except OSError:
                 pass
             raise RuntimeError(f"bulk file {kind!r} is unreadable: {e}") from e
-    otag_index, tag_parents, tag_depth_map = built["oracle_tags"]
+    otag_index, tag_parents, tag_depth_map, tag_descriptions = built["oracle_tags"]
     cards, by_name, by_oracle_id = built["default_cards"]
     if len(cards) < _MIN_CARDS or len(otag_index) < _MIN_TAGGED:
         raise RuntimeError(
@@ -619,14 +666,36 @@ def _build_store() -> _Store:
         mtime = os.path.getmtime(_bulk_path("default_cards"))
         as_of = datetime.fromtimestamp(mtime, timezone.utc).isoformat()
     return _Store(
-        cards, by_name, by_oracle_id, otag_index, tag_parents, tag_depth_map, as_of
+        cards,
+        by_name,
+        by_oracle_id,
+        otag_index,
+        tag_parents,
+        tag_depth_map,
+        as_of,
+        tag_descriptions,
     )
 
 
 def _publish(store: _Store) -> None:
-    """Make ``store`` the live snapshot in one atomic reference swap."""
-    global _store
-    _store = store
+    """Make ``store`` the live snapshot in one atomic reference swap, stamping
+    it with the next generation number first (so no reader ever sees a
+    published store without its generation)."""
+    global _store, _generation
+    with _generation_lock:
+        _generation += 1
+        store.generation = _generation
+        _store = store
+
+
+def store_generation() -> int:
+    """
+    Generation of the live snapshot: 0 before the first load, then +1 for every
+    published build (the first load and each background refresh; a failed
+    build publishes nothing and leaves it unchanged). Key caches of values
+    derived from bulk data on it. Pure: never triggers or waits on a load.
+    """
+    return _store.generation
 
 
 def _refresh_stale(kinds: list[str]) -> None:
@@ -789,10 +858,37 @@ def ancestors_at_depth(slug: str, n: int) -> frozenset[str]:
     return frozen
 
 
+def tag_parents_of(slug: str) -> tuple[str, ...]:
+    """Direct parent slugs of an oracle tag (the hierarchy is a DAG, so there
+    may be several), in bulk order; ``()`` for a root or an unknown slug."""
+    ensure_loaded()
+    return tuple(_store.tag_parents.get(slug, ()))
+
+
+def all_tags() -> tuple[str, ...]:
+    """Every oracle-tag slug in the loaded hierarchy, sorted (``()`` before a
+    load succeeds)."""
+    ensure_loaded()
+    return tuple(sorted(_store.tag_parents))
+
+
+def tag_description(slug: str) -> str:
+    """Scryfall's description of an oracle tag; ``""`` when unknown or empty."""
+    ensure_loaded()
+    return _store.tag_descriptions.get(slug, "")
+
+
 def card_record(name: str) -> dict | None:
     """Return the trimmed record for a card by (front-face) name, or None."""
     ensure_loaded()
     return _store.by_name.get(name)
+
+
+def card_by_oracle_id(oracle_id: str) -> dict | None:
+    """Return the trimmed record (cleanest printing) for an oracle id, or None.
+    The record is shared by every caller: treat it as read-only."""
+    ensure_loaded()
+    return _store.by_oracle_id.get(oracle_id)
 
 
 def color_identity_pool(color_identity: list[str]) -> list[dict]:
@@ -820,7 +916,9 @@ def color_identity_pool(color_identity: list[str]) -> list[dict]:
 def commander_names() -> list[str]:
     """
     Sorted, deduped list of legal-commander names (front face only) for the
-    search-bar autocomplete. Built once per process and memoized; pure in-memory.
+    search-bar autocomplete, plus commanders still in preview (``preview``:
+    not legal yet only because they are unreleased). Built once per store and
+    memoized; pure in-memory.
     """
     ensure_loaded()
     store = _store
@@ -828,7 +926,9 @@ def commander_names() -> list[str]:
         names = {
             rec["name"].split(" // ", 1)[0]
             for rec in store.cards
-            if rec["can_be_commander"] and rec["commander_legal"] and rec["name"]
+            if rec["can_be_commander"]
+            and (rec["commander_legal"] or rec.get("preview"))
+            and rec["name"]
         }
         store.commander_names = sorted(names, key=str.casefold)
     return store.commander_names

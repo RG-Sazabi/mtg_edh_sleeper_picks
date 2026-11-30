@@ -81,11 +81,15 @@ def _empty_card_details() -> dict:
         "rarity": "",
         "ever_common": False,
         "image_uri": "",
+        "edhrec_rank": None,
+        "scryfall_uri": "",
     }
 
 
 def _details_from_record(rec: dict) -> dict:
-    """Shape a bulk record into the per-card details dict used by callers."""
+    """Shape a bulk record into the per-card details dict used by callers.
+    Rules text (``oracle_text``) stays on the bulk record and is read on demand
+    via ``bulk.card_by_oracle_id``; it is deliberately not copied here."""
     return {
         "oracle_id": rec["oracle_id"],
         "otags": bulk.otags_for(rec["oracle_id"]),
@@ -95,6 +99,8 @@ def _details_from_record(rec: dict) -> dict:
         # Any paper printing is common (rarity stays the displayed printing's).
         "ever_common": rec["ever_common"],
         "image_uri": rec["image_uri"],
+        "edhrec_rank": rec["edhrec_rank"],
+        "scryfall_uri": rec["scryfall_uri"],
     }
 
 
@@ -134,6 +140,8 @@ def get_card_details(name: str, deadline: float | None = None) -> dict:
         "rarity": data.get("rarity", ""),
         "ever_common": data.get("rarity") == "common",
         "image_uri": image_uri,
+        "edhrec_rank": data.get("edhrec_rank"),
+        "scryfall_uri": data.get("scryfall_uri", ""),
     }
     _card_cache[name] = result
     return result
@@ -178,6 +186,8 @@ def get_color_identity_pool(color_identity: list[str]) -> list[dict]:
                 "rarity": rec["rarity"],
                 "ever_common": rec["ever_common"],
                 "image_uri": rec["image_uri"],
+                "edhrec_rank": rec["edhrec_rank"],
+                "scryfall_uri": rec["scryfall_uri"],
                 "buzzword_score": 0.0,
             }
         )

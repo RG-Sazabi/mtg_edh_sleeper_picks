@@ -1,0 +1,6 @@
+{% from "_card.html" import card_tile %}
+  <p>The {{ deck_cards | length }} cards in your linked Archidekt deck, each with its
+    current Slept On score. This tab is unaffected by the filters above.</p>
+  <div class="card-grid">
+    {% for card in deck_cards %}{{ card_tile(card) }}{% endfor %}
+  </div>

@@ -1,10 +1,12 @@
 import logging
 import re
+import time
 import unicodedata
 
 import requests
 
 from .analysis import normalize_name
+from .ttl_cache import TTLCache
 
 EDHREC_JSON_BASE = "https://json.edhrec.com/pages/commanders"
 HEADERS = {"User-Agent": "mtg-edh-sleeper-picks/1.0 (personal project)"}
@@ -129,6 +131,25 @@ def is_safe_scope_slug(value: str) -> bool:
 # Fetch-failure kinds reported by fetch_commander_scope().
 FETCH_NOT_FOUND = "not_found"  # 4xx, or a 200 without a page container
 FETCH_NETWORK = "network"  # connection error, timeout, 5xx / 429
+# A 200 whose body is EDHRec's {"redirect": "/commanders/<canonical>"} stub (the
+# reversed ordering of a partner pairing). The cached entry's data is
+# {"redirect": "<canonical slug>"}; read it with redirect_target().
+FETCH_REDIRECT = "redirect"
+
+# A canonical commander slug inside a redirect stub (pairing slugs can be long).
+_REDIRECT_RE = re.compile(r"/commanders/([a-z0-9][a-z0-9-]{0,199})/?")
+
+
+def _redirect_slug(payload) -> str | None:
+    """The commander slug a ``{"redirect": "/commanders/<slug>[/...]"}`` stub
+    points to, or ``None`` for anything else."""
+    if not isinstance(payload, dict) or "container" in payload:
+        return None
+    target = payload.get("redirect")
+    if not isinstance(target, str):
+        return None
+    m = _REDIRECT_RE.match(target)
+    return m.group(1) if m else None
 
 
 def _fetch_json_dict(url: str) -> tuple[dict | None, str | None]:
@@ -141,6 +162,8 @@ def _fetch_json_dict(url: str) -> tuple[dict | None, str | None]:
     extractors like ``available_tags_from_data`` can read it from the single
     ``get_commander_data`` payload.
     """
+    # One line per real request, so the server log shows cache misses only.
+    logger.info("EDHRec GET %s", url)
     try:
         resp = requests.get(url, headers=HEADERS, timeout=10)
     except requests.RequestException as e:
@@ -152,6 +175,10 @@ def _fetch_json_dict(url: str) -> tuple[dict | None, str | None]:
     try:
         resp.raise_for_status()
         payload = resp.json()
+        target = _redirect_slug(payload)
+        if target:
+            logger.info("EDHRec redirect stub for %r -> %r", url, target)
+            return {"redirect": target}, FETCH_REDIRECT
         data = payload["container"]["json_dict"]
         data["panels"] = payload.get("panels", {})
         return data, None
@@ -162,8 +189,51 @@ def _fetch_json_dict(url: str) -> tuple[dict | None, str | None]:
         return None, FETCH_NOT_FOUND
 
 
+# Page payload cache (Milestone 1, WP-1): keyed by URL. A page is kept 12 h, a
+# not-found answer 10 min (so a typo'd slug or a reversed pairing isn't re-asked
+# on every request), a network failure never. Cached payloads are shared and must
+# never be mutated: fetch_commander_scope hands out a shallow copy, and the
+# parsers below (cards_from_data etc.) build fresh card dicts.
+PAGE_TTL_SECONDS = 12 * 60 * 60
+NOT_FOUND_TTL_SECONDS = 10 * 60
+PAGE_CACHE_SIZE = 32
+_page_cache = TTLCache(maxsize=PAGE_CACHE_SIZE)
+
+
+def _entry_ttl(entry: tuple) -> float:
+    _, err, _ = entry
+    if err in (None, FETCH_REDIRECT):
+        return PAGE_TTL_SECONDS
+    if err == FETCH_NOT_FOUND:
+        return NOT_FOUND_TTL_SECONDS
+    return 0  # network errors: do not store
+
+
+def _fetch_cached(url: str, refresh: bool = False) -> tuple:
+    """``(data, error_kind, fetched_at)`` for a page URL, served from the cache
+    when possible. ``refresh`` drops the cached entry first. ``data`` is the
+    shared cached payload: callers must not mutate it."""
+    if refresh:
+        _page_cache.invalidate(url)
+
+    def build():
+        data, err = _fetch_json_dict(url)
+        return data, err, time.time()
+
+    return _page_cache.get_or_build(url, build, ttl=_entry_ttl)
+
+
+def clear_cache() -> None:
+    """Forget every cached EDHRec page (tests; never needed in normal use)."""
+    _page_cache.invalidate()
+
+
 def fetch_commander_scope(
-    slug: str, tag: str = "", budget: str = "", bracket: str = ""
+    slug: str,
+    tag: str = "",
+    budget: str = "",
+    bracket: str = "",
+    refresh: bool = False,
 ) -> tuple[dict | None, str | None]:
     """
     Fetch the EDHRec page ``container.json_dict`` for a commander scope. Returns
@@ -178,6 +248,12 @@ def fetch_commander_scope(
     unsupported combo degrades gracefully instead of failing. The scope actually
     served is recorded on the data as ``served_scope`` ``{"theme", "budget"}``
     so callers can tell the user about a fallback (``scope_fallback_warning``).
+
+    Pages are served from an in-process cache (see ``_fetch_cached``); ``refresh``
+    refetches every URL this call tries. The returned dict is a shallow copy of
+    the cached payload carrying ``served_scope`` and ``fetched_at`` (epoch
+    seconds of the underlying fetch; stable while the page stays cached), so the
+    cache itself is never mutated. Treat its nested lists as read-only.
     """
     theme = tag or bracket
     # Candidate (theme, budget) tuples, most- to least-specific.
@@ -189,20 +265,45 @@ def fetch_commander_scope(
     attempts.append(("", ""))  # base, last resort
     error = FETCH_NOT_FOUND
     for th, bg in dict.fromkeys(attempts):  # dedupe, preserve order
-        data, err = _fetch_json_dict(_scope_url(slug, th, bg))
-        if data:
+        cached, err, fetched_at = _fetch_cached(_scope_url(slug, th, bg), refresh)
+        if cached and err is None:
+            data = dict(cached)
             data["served_scope"] = {"theme": th, "budget": bg}
+            data["fetched_at"] = fetched_at
             return data, None
         if err == FETCH_NETWORK:
             error = FETCH_NETWORK
+    if error != FETCH_NETWORK and redirect_target(slug):
+        return None, FETCH_REDIRECT
     return None, error
 
 
+def redirect_target(slug: str) -> str | None:
+    """
+    The canonical commander slug EDHRec redirects ``slug``'s base page to (its
+    answer for the reversed ordering of a partner pairing), or ``None``. Reads
+    the page cache (``fetch_commander_scope`` always tries the base page last,
+    so this makes no extra request after it). A stub pointing back at ``slug``
+    itself is ignored, so following it can never loop.
+    """
+    cached, err, _ = _fetch_cached(_scope_url(slug))
+    if err != FETCH_REDIRECT or not cached:
+        return None
+    target = cached.get("redirect")
+    return target if target and target != slugify(slug) else None
+
+
 def get_commander_data(
-    slug: str, tag: str = "", budget: str = "", bracket: str = ""
+    slug: str,
+    tag: str = "",
+    budget: str = "",
+    bracket: str = "",
+    refresh: bool = False,
 ) -> dict | None:
     """``fetch_commander_scope`` without the error kind: data or ``None``."""
-    return fetch_commander_scope(slug, tag=tag, budget=budget, bracket=bracket)[0]
+    return fetch_commander_scope(
+        slug, tag=tag, budget=budget, bracket=bracket, refresh=refresh
+    )[0]
 
 
 def served_scope(data: dict | None) -> tuple[str, str]:
@@ -294,11 +395,61 @@ def commander_info_from_data(data: dict) -> dict | None:
     image_uris = card.get("image_uris") or []
     if image_uris and isinstance(image_uris[0], dict):
         image_uri = image_uris[0].get("normal", "")
+    # EDHRec's own slug for the page it served (one per commander or pairing,
+    # whatever ordering the request URL used) and the page's deck count.
+    slug = card.get("sanitized") or card.get("slug") or ""
+    if not slug:
+        url = str(card.get("url") or "")
+        slug = url.rsplit("/", 1)[-1] if url.startswith("/commanders/") else ""
+    slug = slugify(slug) if slug else slugify(name)
     return {
         "name": name,
         "color_identity": color_identity,
         "image_uri": image_uri,
+        "slug": slug,
+        "num_decks": _int_or_none(card.get("num_decks")),
     }
+
+
+def _int_or_none(value) -> int | None:
+    """Pure: a non-negative int count, or ``None`` when absent / unreadable."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number >= 0 else None
+
+
+# EDHRec publishes a card on a commander page only above a minimum inclusion.
+# Every type list stops at 5% (all five panel pages, Nov 2026); only the "New
+# Cards" list goes lower (newer cards have fewer potential decks), so it is left
+# out when the floor is read from a page.
+DEFAULT_INCLUSION_FLOOR = 0.05
+_FLOOR_EXEMPT_TAGS = {"newcards"}
+
+
+def inclusion_floor_from_data(data: dict | None) -> float:
+    """
+    Pure: the lowest inclusion EDHRec lists on this page outside "New Cards",
+    rounded down to a whole percent (e.g. 0.0501 -> 0.05). A card absent from
+    the page is (roughly) under this share of decks. ``DEFAULT_INCLUSION_FLOOR``
+    when the page has no usable card view.
+    """
+    lowest = None
+    for cardlist in (data or {}).get("cardlists", []):
+        if cardlist.get("tag") in _FLOOR_EXEMPT_TAGS:
+            continue
+        for cv in cardlist.get("cardviews", []):
+            if not cv.get("potential_decks"):
+                continue
+            inclusion = _inclusion_from_cardview(cv)
+            if inclusion > 0 and (lowest is None or inclusion < lowest):
+                lowest = inclusion
+    if lowest is None:
+        return DEFAULT_INCLUSION_FLOOR
+    return max(1, int(lowest * 100 + 1e-9)) / 100
 
 
 def contract_problems(data: dict, cards: list[dict]) -> list[str]:
@@ -379,13 +530,25 @@ def _inclusion_from_cardview(cv: dict) -> float:
     return (inclusion_count / potential) if potential else 0.0
 
 
+def _deck_counts(cv: dict) -> tuple[int | None, int | None]:
+    """Pure: ``(num_decks, potential_decks)`` of a cardview: the decks that run
+    the card and the decks that could (built since its release)."""
+    num = cv.get("num_decks")
+    if num is None:
+        num = cv.get("inclusion")  # pre-July-2026 field name
+    return _int_or_none(num), _int_or_none(cv.get("potential_decks"))
+
+
 def _card_from_cardview(cv: dict, category: str) -> dict:
     """Pure: build a per-card scoring dict from an EDHRec cardview."""
+    num_decks, potential_decks = _deck_counts(cv)
     return {
         "name": cv.get("name", ""),
         "edhrec_category": category,
         "edhrec_synergy": float(cv.get("synergy") or 0.0),
         "edhrec_inclusion": _inclusion_from_cardview(cv),
+        "edhrec_num_decks": num_decks,
+        "edhrec_potential_decks": potential_decks,
         "otags": [],
         "type_line": "",
         "price_usd": None,
@@ -485,9 +648,10 @@ def featured_sections_from_data(data: dict) -> list[dict]:
 
 def inclusion_index_from_data(data: dict) -> dict[str, dict]:
     """
-    Pure: ``{ normalize_name(name): {"inclusion": float, "synergy": float} }``
-    built from ALL cardlists (meta included) — the broadest inclusion source the
-    page offers. On duplicate names, the first non-zero inclusion seen wins.
+    Pure: ``{ normalize_name(name): {"inclusion": float, "synergy": float,
+    "num_decks": int | None, "potential_decks": int | None} }`` built from ALL
+    cardlists (meta included) — the broadest inclusion source the page offers.
+    On duplicate names, the first non-zero inclusion seen wins.
     """
     index: dict[str, dict] = {}
     if not data:
@@ -501,10 +665,14 @@ def inclusion_index_from_data(data: dict) -> dict[str, dict]:
             inclusion = _inclusion_from_cardview(cv)
             synergy = float(cv.get("synergy") or 0.0)
             existing = index.get(key)
-            if existing is None:
-                index[key] = {"inclusion": inclusion, "synergy": synergy}
-            elif not existing["inclusion"] and inclusion:
-                index[key] = {"inclusion": inclusion, "synergy": synergy}
+            if existing is None or (not existing["inclusion"] and inclusion):
+                num_decks, potential_decks = _deck_counts(cv)
+                index[key] = {
+                    "inclusion": inclusion,
+                    "synergy": synergy,
+                    "num_decks": num_decks,
+                    "potential_decks": potential_decks,
+                }
     return index
 
 
