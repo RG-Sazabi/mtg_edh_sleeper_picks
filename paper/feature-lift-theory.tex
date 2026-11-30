@@ -457,6 +457,66 @@ kept as a regression test: any proposed change to scoring can be accepted or
 rejected on whether it improves top-of-list recall across a fixed panel of
 commanders.
 
+\section{Postscript: The Corrections in Practice}\label{sec:post}
+\noindent After this paper was drafted, items 1--4 of Section~\ref{sec:impl} were
+implemented in the application and evaluated with the protocol of
+Section~\ref{sec:val} on the same four commanders. Table~\ref{tab:post} gives
+pooled recall for the 252 held-out high-synergy cards as each correction is
+added, under the leave-one-out protocol and under a stricter variant that also
+holds out a card's cycle-mates (cards sharing a tag in the ``cycle'' family),
+which removes the optimism noted in Section~\ref{sec:val} for near-duplicates.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{Card held out} & \multicolumn{2}{c}{Cycle held out}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Configuration (cumulative) & 1\% & 5\% & 1\% & 5\%\\
+\midrule
+Score of Section~\ref{sec:div}                     & 61 & 119 & 56 & 115\\
+Non-functional tags excluded                        & 54 & 113 & 54 & 110\\
+Identical carrier sets collapsed                    & 55 & 113 & 55 & 110\\
+Shrinkage, $\kappa=2$                               & 59 & 117 & 59 & 114\\
+$\sqrt{k}$ normalization                            & 83 & 135 & 82 & 132\\
+\midrule
+$\sqrt{k}$ normalization without shrinkage          & 69 & 127 & 67 & 125\\
+\bottomrule
+\end{tabular}
+\caption{Held-out cards (of 252) ranked in the top 1\% and top 5\% of their
+candidate pools as corrections accumulate.}\label{tab:post}
+\end{table}
+
+Three results are worth recording.
+
+\emph{Excluding non-functional tags lowers measured recall.} Tags that record a
+card's product, name, or flavor say nothing about what it does, yet they help
+re-find held-out cards, presumably because cards released together are adopted
+together. Here the validation metric and the purpose of the tool diverge: the
+tags predict co-adoption without describing fit. They were excluded as a product
+decision, and the later steps more than recover the loss. Holding out
+cycle-mates narrows the apparent cost, which suggests part of it was the
+near-duplicate optimism.
+
+\emph{Normalization and shrinkage are complements, and the order matters.}
+Applied without shrinkage, $\sqrt{k}$ normalization improves the pooled figures
+but costs The Ur-Dragon four held-out cards at the 5\% cutoff. Applied after
+shrinkage it improves every commander. Our reading, not tested directly, is that
+dividing by $\sqrt{k}$ raises the relative influence of a card's few largest
+weights, and those are disproportionately the three-card estimates of
+Section~\ref{sec:est}; shrinking them first removes the harm.
+
+\emph{The feature-count confound shrinks.} The Spearman correlation between score
+and number of weighted features falls from 0.74--0.82 to 0.58--0.67 across the
+four commanders.
+
+One weakness survives all four corrections. For a typal commander the model
+rewards a generic ``cares about a creature type'' tag without knowing which type,
+so several of The Ur-Dragon's highest-ranked candidates care about Goblins or
+Humans. The information needed is in the subtype features of
+Section~\ref{sec:ext}, which the application leaves off by default; whether they
+should be on for typal commanders is the next question for the protocol.
+
 \section{Conclusion}
 \noindent The feature-lift model rests on a sound identity, and its weighted form
 has a clean reading as a decomposition of the divergence between a commander's
